@@ -1685,6 +1685,15 @@ I've also thought it would be nice to have a variant which shows completions bas
 
 Obviously, this can eventually be extended to other language environments like R. However, let's first get it implemented in Emacs Lisp.
 
+### Barf and slurp universal prefix
+
+I think I should add a universal prefix argument for barfing and slurping:
+
+> C-u M-x concept-barf-next-dwim
+> C-u M-x concept-slurp-next-dwim
+
+Barfing could move all resources to the previous idea. Slurping could move them to the next one. Even better, depending on what the universal argument was, barfing could move a single resource back many ideas, or all resource back many ideas. The same goes for slurping.
+
 <!-- Local Variables: -->
 <!-- jinx-local-words: "Gemtext Gephi canonicalization comint cond dired elisp mailcap minibuffer notmuch tempel" -->
 <!-- End: -->
