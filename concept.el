@@ -15584,6 +15584,8 @@ The expression (or active region) is taken from
 `concept--most-recent-elisp-buffer'.  The symbol is inserted with a
 suffix naming its class, e.g. \"foo-calls\"."
   (interactive)
+  (unless (require 'guts nil t)
+    (user-error "Please first install the guts.el package!"))
   (let* ((lispbuf (concept--most-recent-elisp-buffer))
          (table   (concept--guts-completion-table lispbuf))
          (name    (completing-read "Symbol: " (car table) nil t))
