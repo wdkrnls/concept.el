@@ -2330,6 +2330,24 @@ place."
              (concept-on-resource-line))
          (concept-kill-concept-or-resource-data))))
 
+(defun concept-kill-all-resources ()
+  "Kill all resources associated with the current idea."
+  (interactive)
+  (when (not (or (concept-in-relationship-block) (concept-in-resource-block)))
+    (user-error "The cursor is not inside a valid idea!"))
+  (if (= 0 (concept-resource-block-count))
+      (user-error "The current idea has no resources attached to it!")
+    (concept-goto-first-resource-block-in-idea)
+    (let (beg end)
+      (setq beg (line-beginning-position))
+      (concept-goto-current-focus)
+      (concept-end-of-subtree)
+      (setq end (point))
+      (kill-region beg end)
+      (delete-line)
+      (forward-line -1)
+      (end-of-line))))
+
 (defun concept-kill-dwim (arg)
   "Kill whole concept map elements.
 When you don't want to kill the whole concept map element, call
@@ -2354,7 +2372,9 @@ When you don't want to kill the whole concept map element, call
              (forward-line -1))
            (end-of-line))
           ((concept-on-resource-line)
-           (concept-kill-resource))
+           (if arg
+               (concept-kill-all-resources)
+             (concept-kill-resource)))
           ((concept-on-attribute-line)
            (kill-region
             (line-beginning-position)
