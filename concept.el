@@ -10962,6 +10962,20 @@ A line qualifies when it is an exposition line whose data is exactly DATA."
         (setq d (1+ d))))
     found))
 
+(defcustom concept-follow-tour-safe-previews
+  '("man" "info" "emacs-symbol" "emacs-package" "emacs-library" "file")
+  "Attribute keywords whose follow is safe to run as a tour preview.
+
+Previewing runs the stop body for real, so \"safe\" does not mean free of
+side effects: it means the effects are contained and quick.  A safe follow
+opens or switches to a buffer, moves point, and stops there.  It does not
+prompt, run a shell command or arbitrary Lisp, start media playback, touch
+the network, or block long enough to notice.
+
+Never list `shell-command', `emacs-lisp', `url', `search', the media
+keywords, or anything that consults a `prompt' resource key."
+  :type '(repeat string))
+
 (defun concept--follow-tour (&optional n)
   "Build a follow tour for the attribute group at point and enter it.
 
@@ -11001,11 +11015,14 @@ them."
                        (concept-current-exposition))))
           (unless text
             (user-error "No exposition data on line %d of %s" lno file))
-          (push (list :label (truncate-string-to-width
-                              text 60 nil nil " ... (truncated)")
-                      :form (list 'concept-follow-anchor
-                                  file
-                                  (list 'quote (list :line lno :text text))))
+          (push (append (list :label (truncate-string-to-width
+                                      text 60 nil nil " ... (truncated)")
+                              :form (list 'concept-follow-anchor
+                                          file
+                                          (list 'quote (list :line lno
+                                                             :text text))))
+                        (and (member attribute concept-follow-tour-safe-previews)
+                             (list :preview t)))
                 stops))
         (setq k (1+ k)))
       (setq stops (nreverse stops))
