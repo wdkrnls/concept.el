@@ -14024,7 +14024,7 @@ MEMO caches results, and VISITING detects dependency cycles."
          (glyph (car entry))
          (face (cdr entry)))
     (when entry
-      (let ((ov (make-overlay start end (current-buffer))))
+      (let ((ov (make-overlay start end (current-buffer) t)))
         (if (and (string= source "~")
                  (eq (point) (1+ (point-min))))
             (overlay-put ov 'display "┬")
