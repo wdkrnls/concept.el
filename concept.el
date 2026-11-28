@@ -5819,6 +5819,35 @@ by this command in practice."
         (yank)
         (goto-char (+ yank-beg offset))))))
 
+(defun concept-barf-all-resources (&optional n)
+  "Move all resources under the current idea backward N ideas."
+  (interactive "p")
+  (when (null n)
+    (setq n 1))
+  (when (and (derived-mode-p 'concept-mode)
+             (or (concept-on-resource-line)
+                 (concept-on-concept-line)))
+    (let* ((offset (- (point)
+                      (save-excursion
+                        (concept-goto-first-resource-block-in-idea)
+                        (line-beginning-position))))
+           (target
+            (save-excursion
+              (concept-goto-current-focus)
+              (dotimes (_ n)
+                (unless (concept-map-has-more-concept-blocks -1)
+                  (user-error "Not enough previous ideas"))
+                (concept-goto-previous-concept-block))
+              (concept-end-of-subtree)
+              (point))))
+      (concept-kill-all-resources)
+      (goto-char target)
+      (end-of-line)
+      (insert "\n")
+      (let ((yank-beg (point)))
+        (yank)
+        (goto-char (+ yank-beg offset))))))
+
 (defun concept-barf-current-relationship ()
   "Separate the current relationship group from it's relationship block into a new one."
   (interactive)
