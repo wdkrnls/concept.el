@@ -1683,6 +1683,8 @@ I'm really enjoying my template expansion functions which operate on the last vi
 
 I've also thought it would be nice to have a variant which shows completions based on the current point or region of the last visited file. This allows more tightly chosen lists of candidates, which when combined with tours from `touring.el`, is a great way for a concept map user to build up an understanding of how an elisp call works.
 
+Another place where this would be extremely useful is when visiting an Emacs Lisp backtrace. As such, I have added another menu entry for that case.
+
 Obviously, this can eventually be extended to other language environments like R. However, let's first get it implemented in Emacs Lisp.
 
 ### Barf and slurp universal prefix
