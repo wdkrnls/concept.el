@@ -15477,7 +15477,7 @@ Entries such as (require . FEATURE), (provide . FEATURE) and
           (cls cls)
           (t 'symbol))))
 
-(defun concept--library-completion-table (entries)
+(defun concept--library-completion-table (entries &optional default-group)
   "Return a cons (COLLECTION . INFO) for ENTRIES, an alist (TYPE . SYMBOL).
 COLLECTION is a completion table whose candidates are symbol names
 padded to a common width and grouped by concept class.  INFO maps
@@ -15504,7 +15504,8 @@ each unpadded name to a list (CLASS TYPE SYMBOL)."
               . ,(lambda (cand transform)
                    (if transform
                        cand
-                     (or (alist-get (car (gethash (string-trim-right cand) info))
+                     (or default-group
+                         (alist-get (car (gethash (string-trim-right cand) info))
                                     concept--class-titles)
                          "Symbols"))))
              (annotation-function
@@ -15588,6 +15589,50 @@ SYMBOL is inserted with a suffix naming its class, e.g. \"foo-calls\"."
            (trimmed (string-trim-right name))
            (class (or (car (gethash trimmed (cdr table))) 'symbol)))
       (concat trimmed "-" (alist-get class concept--library-class-suffixes)))))
+  (insert symbol))
+
+(defun concept--most-recent-backtrace-buffer (&optional _buffer)
+  "Return the most recent *Backtrace* buffer."
+  (or (seq-find (lambda (buf)
+                  (with-current-buffer buf (derived-mode-p 'debugger-mode)))
+                (buffer-list))
+      (user-error "No *Backtrace* buffer found")))
+
+(defun concept--backtrace-entries (&optional buffer)
+  "Return an alist (calls . SYMBOL) of function calls in BUFFER.
+BUFFER defaults to the most recent *Backtrace* buffer.  The result
+has the same shape as `concept--library-entries', so it can be fed
+straight to `concept--library-completion-table'."
+  (with-current-buffer (or buffer (concept--most-recent-backtrace-buffer))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (let (entries)
+          (while (not (eobp))
+            ;; A frame line is two spaces, a symbol, then "(".
+            (when (looking-at "^  \\([^() \n]+\\)(")
+              (push (cons 'calls (intern (match-string 1))) entries))
+            (forward-line 1))
+          (nreverse entries))))))
+
+(defun concept--backtrace-completion-table (&optional buffer)
+  "Completion table for frames in BUFFER (see `concept--backtrace-entries')."
+  (concept--library-completion-table (concept--backtrace-entries buffer) "Calls"))
+
+(defun concept-insert-emacs-symbol-from-backtrace (symbol)
+  "Insert SYMBOL, taken from a frame in the last *Backtrace* buffer.
+Every frame in a backtrace is a call, so SYMBOL always gets the
+`calls' suffix."
+  (interactive
+   (list
+    (let* ((btbuf (concept--most-recent-backtrace-buffer (current-buffer)))
+           (table (concept--backtrace-completion-table btbuf))
+           (name  (completing-read "Call: " (car table) nil t)))
+      (concat (string-trim-right name)
+              "-"
+              (or (alist-get 'calls concept--library-class-suffixes)
+                  "calls")))))
   (insert symbol))
 
 (defconst concept--guts-type-classes
@@ -15831,6 +15876,9 @@ INFO maps each name to a list (TYPE FILE ALIAS)."
     ("Emacs Lisp"
      "Last Expression"
      concept-insert-emacs-symbol-from-expression)
+    ("Emacs Lisp"
+     "Last Backtrace"
+     concept-insert-emacs-symbol-from-backtrace)
     ("UNIX Shell"
      "Environment Variable"
      concept-insert-environment-variable-name-at-point)
