@@ -1960,18 +1960,28 @@ This procedure takes an option argument ARG which advances multiple concepts at 
 
 (defun concept-insert-focus-as-new (arg)
   "Repeat the current concept in focus as data.
-This was originally conceived to only work inside of relationship
-blocks."
+With numeric prefix N, keep the last N parts; with -N, keep the
+first N parts; with a plain \\[universal-argument], prompt for N
+and drop the first N parts."
   (interactive "P")
   (unless (or (concept-on-resource-line)
               (concept-on-relationship-line)
               (concept-on-attribute-line))
-    (let* ((last-concept (if (or (concept-on-first-line-p)
+    (let* ((drop         (and (consp arg)
+                              (read-number "Drop first N parts: " 1)))
+           (last-concept (if (or (concept-on-first-line-p)
                                  (concept-on-first-concept))
                              (concept-next-concept)
                            (concept-last-concept)))
-           (k            (if (numberp arg) arg 0))
-           (last-part    (concept-remove-part last-concept k)))
+           (last-part    (when last-concept
+                           (if drop
+                               (string-join
+                                (nthcdr drop
+                                        (string-split last-concept "-" t " +"))
+                                "-")
+                             (concept-remove-part
+                              last-concept
+                              (if (numberp arg) arg 0))))))
       (when last-concept
         (when (or (concept-on-data-line)
                   (concept-on-focus-line))
@@ -2109,15 +2119,19 @@ gives some leniency in the case you are editing a \\='new\\=' first data
 concept in a relationship group where you already had another one
 previously. In that case the command inserts the next data concept and
 calls it the last data concept. Since this function is only used for
-interactive editing by a user, this makes sense."
-  ;; TODO: Document what ARG does.
+interactive editing by a user, this makes sense.
+
+With a plain \\[universal-argument], prompt for N and drop the first
+N parts instead of keeping the last N."
   (interactive "P")
   (unless (or (concept-on-resource-line)
               (concept-on-attribute-line)
               (and (concept-on-exposition-line)
                    (not (concept-inside-delimiters-p)))
               (concept-on-relationship-line))
-    (let* ((last-concept (or (and (concept-on-first-concept)
+    (let* ((drop         (and (consp arg)
+                              (read-number "Drop first N parts: " 1)))
+           (last-concept (or (and (concept-on-first-concept)
                                   (concept-next-focus))
                              (concept-last-data-concept)
                              (or (and (< 1 (concept-relationship-group-concept-count))
@@ -2128,7 +2142,12 @@ interactive editing by a user, this makes sense."
            (k            (if (numberp arg) arg 0)))
       (when last-concept
         (let ((is-blank-line (concept-on-blank-line))
-              (last-part (concept-remove-part last-concept k)))
+              (last-part (if drop
+                             (string-join
+                              (nthcdr drop
+                                      (string-split last-concept "-" t " +"))
+                              "-")
+                           (concept-remove-part last-concept k))))
           (when is-blank-line
             (end-of-line)
             (insert last-part)
