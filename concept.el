@@ -5887,8 +5887,8 @@ by this command in practice."
       (search-backward (format ":%s" relationship))
       (end-of-line))))
 
-(defun concept-barf-next-dwim ()
-  (interactive)
+(defun concept-barf-next-dwim (arg)
+  (interactive "P")
   (cond ((concept-on-concept-line)
          (concept-barf-current-concept))
         ((concept-on-relationship-line)
