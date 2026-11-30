@@ -5896,7 +5896,16 @@ by this command in practice."
         ((concept-on-attribute-line)
          (concept-barf-current-attribute))
         ((concept-on-resource-line)
-         (concept-barf-current-resource))
+         (if arg
+             (cond ((and (integerp arg) (< arg 0))
+                    (concept-barf-all-resources (- arg)))
+                   ((natnump arg)
+                    (concept-barf-current-resource arg))
+                   ((listp arg)
+                    (concept-barf-all-resources 1))
+                   (t
+                    (concept-barf-current-resource)))
+           (concept-barf-current-resource)))
         ((concept-on-exposition-line)
          (concept-barf-current-exposition))))
 
