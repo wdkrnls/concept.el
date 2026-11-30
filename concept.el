@@ -320,11 +320,11 @@
 ;; For face names, check `M-x list-faces-display'.
 (defconst concept-mode-font-lock-keywords
   '(("^\\(@\\) \\(.*\\)"
-     (1 'concept-example)
-     (2 'concept-example))
+     (1 'concept-example t)
+     (2 'concept-example t))
     ("^\\(~\\) \\(.*\\)"
-     (1 'concept-subject)
-     (2 'concept-subject))
+     (1 'concept-subject t)
+     (2 'concept-subject t))
     ("^| \\(.+\\)"
      (1 'concept-object))
     ("^\\(|\\) \\({.*}\\|\\[.*\\]\\|‘.*’\\)"
@@ -1136,6 +1136,7 @@ network."
   ;; Then enable `outline-minor-mode' to start folding the headings.
   (setq-local outline-regexp "^[~@]"
 	      outline-heading-alist concept-heading-alist)
+  (setq-local font-lock-defaults '(concept-mode-font-lock-keywords))
   (outline-minor-mode)
   (setq outline-minor-mode-cycle t)
   (setq imenu-generic-expression nil
@@ -1147,7 +1148,6 @@ network."
   (add-to-list 'completion-category-overrides
         '((imenu (display-sort-function . nil))
           (styles . basic)))
-  (run-mode-hooks 'concept-mode-hook)
   ;; Add directly to the complete mode line.
   (setq-local minor-mode-alist
             (copy-tree minor-mode-alist))
@@ -1158,7 +1158,6 @@ network."
   ;; (setq-local mode-line-format
   ;;             (append mode-line-format
   ;;                     (list concept-mode-line-entry)))
-  (setq-local font-lock-defaults '(concept-mode-font-lock-keywords))
   (concept-read-local-variables))
 
 (add-to-list 'auto-mode-alist '("\\.map\\'" . concept-mode))
