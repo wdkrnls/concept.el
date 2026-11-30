@@ -12204,12 +12204,14 @@ This is a helper function to interactively validate the results of
       (goto-char original-point))))
 
 (defun concept-diff--previously-shared-line ()
-  "Find the previously shared line in current unified diff output hunk."
+  "Find the previously shared line in current unified diff output hunk.
+
+At the top of the buffer there is no previously shared line."
   (concept-diff--assert-diff-mode)
   (save-excursion
     (concept-diff--assert-not-hunk-header)
     (when (looking-at "^[+-]")
-      (re-search-backward "^ "))
+      (re-search-backward "^ " nil t)) ; TODO: should I move back to the first ^+?
     (list
      (line-number-at-pos (point))
      (concept-diff--find-line-number-in-snapshot)
@@ -12607,7 +12609,7 @@ the almost the same, but in the other direction."
   (save-excursion
     (concept-diff--assert-not-hunk-header)
     (when (looking-at "^[+-]")
-      (re-search-forward "^ "))
+      (re-search-forward "^ " nil t)) ; TODO: Should I be moving forward to the last ^+?
     (concept-diff--assert-not-hunk-header)
     (list
      (line-number-at-pos (point))
