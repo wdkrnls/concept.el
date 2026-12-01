@@ -10717,6 +10717,13 @@ EXCLUDED is a list of buffer names or buffer objects to skip."
                   buffer-file-name))
               (seq-difference (buffer-list) skip))))
 
+(defun concept--most-recent-pdf-buffer ()
+  "Return the most recently used buffer in `pdf-view-mode'."
+  (seq-find (lambda (buf)
+              (with-current-buffer buf
+                (derived-mode-p 'pdf-view-mode)))
+            (buffer-list)))
+
 (defun concept--most-recent-elisp-buffer (&rest excluded)
   "Return the most recently used emacs lisp buffer.
 EXCLUDED is a list of buffer names or buffer objects to skip."
