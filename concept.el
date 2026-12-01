@@ -15516,7 +15516,7 @@ Entries such as (require . FEATURE), (provide . FEATURE) and
 
 (defconst concept--class-titles
   '((call . "Calls") (command . "Commands") (variable . "Variables")
-    (face . "Faces") (symbol . "Symbols"))
+    (face . "Faces") (property . "Properties") (symbol . "Symbols"))
   "Completion group titles, by concept class.")
 
 (defun concept--cand-class (cand info)
@@ -15525,7 +15525,7 @@ Entries such as (require . FEATURE), (provide . FEATURE) and
 
 (defconst concept--library-class-suffixes
   '((call . "calls") (command . "commands") (variable . "variables")
-    (face . "faces") (symbol . "symbols"))
+    (face . "faces") (property . "properties") (symbol . "symbols"))
   "Suffix appended to a symbol's name, by class.")
 
 (defconst concept--library-type-classes
