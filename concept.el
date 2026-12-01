@@ -4739,32 +4739,65 @@ The function picks up automatically that `relative-commit-names' and
                    (concept-make-bridge-relationship above below)
                  (concept-make-bridge-relationship below above))))))))
 
-(defun concept-expand-pdf-resources (path &optional media name)
-  "Generate a resource template for PDF files.
+(defun concept--win-pdf-page (win pdfbuf)
+  "Return the page PDFBUF was last shown at in WIN, or nil.
+Only windows on the selected frame are considered."
+  (let ((wp (window-parameter win 'image-mode-winprops)))
+    ;; wp should be (WINDOW . ALIST); skip anything else (e.g. t).
+    (when (and (consp wp) (listp (cdr wp)))
+      (let* ((alist (cdr wp))
+             (props (cond
+                     ;; buffer-keyed winprops
+                     ((assq pdfbuf alist) (cdr (assq pdfbuf alist)))
+                     ;; flat winprops: only trust if WIN shows PDFBUF
+                     ((eq (window-buffer win) pdfbuf) alist))))
+        (cdr (assq 'page props))))))
+
+(defun concept--pdf-page-for-buffer (pdfbuf)
+  "Return the page PDFBUF was last displayed at, or 1 if unknown."
+  (or (seq-some (lambda (win) (concept--win-pdf-page win pdfbuf))
+                (window-list nil 'no-minibuffer))
+      ;; Buried PDF: fall back to the buffer-local saved winprops.
+      (with-current-buffer pdfbuf
+        (seq-some (lambda (entry)
+                    (when (and (consp entry) (listp (cdr entry)))
+                      (cdr (assq 'page (cdr entry)))))
+                  (and (consp image-mode-winprops-alist)
+                       image-mode-winprops-alist)))
+      1))
+
+(defun concept-expand-pdf-resources (&optional path media name)
+  "Return a resource template string for PDF files.
 Given the file PATH it finds the buffer associated with that file, grabs
 the page number, and constructs the resource block."
-  (unless (bufferp (get-file-buffer path))
-    (user-error "No existing buffer is visiting that file: %s" path))
-  (insert "@ document\n")
-  (let ((name-given (stringp name))
-        (media-given (stringp media)))
-    (when (or name-given media-given)
-      (if (not media-given)
-          (insert "| reference:\n")
-        (insert (format "| %s:\n" media)))
-      (if (not name-given)
-          (insert (format "| {%s}\n" (file-name-sans-extension (file-name-base path))))
-        (insert "| {" name "}\n"))))
-  (insert "| file:\n")
-  (insert (format "| {%s}\n" path))
-  (insert "| pdf-page:\n")
-  (let ((cmbuf (current-buffer)))
-    (switch-to-buffer
-     (or (get-file-buffer path)
-         (find-file path)))
-    (let ((page (pdf-view-current-page)))
-      (switch-to-buffer cmbuf)
-      (insert (format "| {%d}" page)))))
+  (let (buf)
+    (when (null path)
+      (setq buf (concept--most-recent-pdf-buffer))
+      (unless (buffer-live-p buf)
+        (user-error "No recent PDF buffer found!"))
+      (setq path (buffer-file-name buf))
+      (unless path
+        (user-error "Recent PDF buffer is not visiting a file!")))
+    (unless path
+      (user-error "No PDF document specified!"))
+    (let ((pdfbuf (or buf (get-file-buffer path))))
+      (unless (buffer-live-p pdfbuf)
+        (user-error "No existing buffer is visiting a PDF: %s" path))
+      (concat
+       "@ document\n"
+       (when (or (stringp name) (stringp media))
+         (concat
+          (if (not (stringp media))
+              "| reference:\n"
+            (format "| %s:\n" media))
+          (if (not (stringp name))
+              (format "| {%s}\n"
+                      (file-name-sans-extension (file-name-base path)))
+            (format "| {%s}\n" name))))
+       "| file:\n"
+       (format "| {%s}\n" path)
+       "| pdf-page:\n"
+       (format "| {%d}" (concept--pdf-page-for-buffer pdfbuf))))))
 
 (defun concept-drop-last-parts (phrase n)
   "Drop the last N parts of PHRASE.
