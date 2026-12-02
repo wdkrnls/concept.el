@@ -10485,7 +10485,7 @@ instead of `browse-url-new-window-flag'."
   (let ((pkg (intern package)))
     (if (or (package-installed-p pkg)
             (assq pkg package-archive-contents))
-        (progn
+        (let ((inhibit-interaction t))
           (describe-package pkg)
           (display-buffer (get-buffer "*Help*")))
       (message (format "The package (%s) is not available for this Emacs configuration." package)))))
