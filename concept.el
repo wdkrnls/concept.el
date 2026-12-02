@@ -5277,17 +5277,17 @@ Sort these names in order of usage frequency."
 
 (defun concept-current-attribute ()
   "Get the current attribute and return it as a string."
-  (if (concept-on-exposition-line)
-      (save-excursion
-        (forward-line -1)
-        (concept-current-attribute))
+  (save-excursion
+    (while (and (not (bobp)) (concept-on-exposition-line))
+      (forward-line -1))
     (and (concept-on-attribute-line)
-         (save-excursion
+         (progn
            (beginning-of-line)
-           (let* ((line (concept-current-line))
+           (let* ((line  (concept-current-line))
                   (start (string-match "[^| :]" line))
-                  (end (string-match ":" line))
-                  (entry (string-trim (substring-no-properties line start end))))
+                  (end   (string-match ":" line))
+                  (entry (string-trim
+                          (substring-no-properties line start end))))
              entry)))))
 
 (defun concept-next-attribute ()
