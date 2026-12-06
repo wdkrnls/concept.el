@@ -15032,7 +15032,7 @@ FUNCTION, when supplied, provides the formal parameter list used to
 decide how many values a keyword absorbs.  Without it every keyword
 absorbs at most one value, and any further values are positional."
   (let* ((arglist (and function
-                       (ignore-errors (help-function-arglist function))))
+                       (ignore-errors (help-function-arglist function t))))
          (norm    (concept--funcall-normalize-arglist arglist))
          (req     (nth 0 norm))
          (opt     (nth 1 norm))
@@ -15076,7 +15076,7 @@ keyword names to lists of value strings, as returned by
 ready for FUNCTION, filling gaps between supplied optional arguments
 with nil and appending the `&rest' parameter last.  Signal an error
 naming any required argument that was not supplied."
-  (let* ((arglist (ignore-errors (help-function-arglist function)))
+  (let* ((arglist (ignore-errors (help-function-arglist function t)))
          (norm    (concept--funcall-normalize-arglist arglist))
          (req     (nth 0 norm))
          (opt     (nth 1 norm))
