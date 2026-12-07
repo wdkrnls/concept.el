@@ -15022,15 +15022,12 @@ the form `name:value' yields two events; `name:' yields only the first."
           (push (cons :value text) events))))
     (nreverse events)))
 
-(defun concept-funcall-parse-string-args (string &optional function)
+(defun concept-funcall-parse-string-args (string &optional function ignore-unknown)
   "Parse STRING into (POSITIONAL . KEYWORDS).
-POSITIONAL is a list of value strings.  KEYWORDS is an alist mapping
-keyword names to either a single value string, or, when FUNCTION is
-given and the keyword names its `&rest' parameter, a list of them.
-
-FUNCTION, when supplied, provides the formal parameter list used to
-decide how many values a keyword absorbs.  Without it every keyword
-absorbs at most one value, and any further values are positional."
+…
+When IGNORE-UNKNOWN is non-nil and FUNCTION is supplied, a keyword that
+matches no parameter is kept, with its value, instead of signalling;
+`concept--funcall-resolve' drops it."
   (let* ((arglist (and function
                        (ignore-errors (help-function-arglist function t))))
          (norm    (concept--funcall-normalize-arglist arglist))
@@ -15045,12 +15042,14 @@ absorbs at most one value, and any further values are positional."
          (current    nil))
     (dolist (ev events)
       (if (eq (car ev) :keyword)
-          (let* ((name  (cdr ev))
-                 (param (and all (concept--funcall-match-param name all))))
-            (when (and function all (null param))
+          (let* ((name    (cdr ev))
+                 (param   (and all (concept--funcall-match-param name all)))
+                 (unknown (and function all (null param))))
+            (when (and unknown (not ignore-unknown))
               (error "Unknown keyword `%s' for `%S'" name function))
             (when (and current
-                       (null (cdr (assoc (car current) keywords))))
+                       (null (cdr (assoc (car current) keywords)))
+                       (not (and ignore-unknown (null (cdr current)))))
               (error "Missing value for keyword `%s'" (car current)))
             (setq current (cons name param))
             (push (cons name nil) keywords))
@@ -15064,18 +15063,23 @@ absorbs at most one value, and any further values are positional."
            (t
             (setcdr (assoc (car current) keywords) (list val))
             (setq current nil))))))
-    (when (and current (null (cdr (assoc (car current) keywords))))
+    (when (and current
+               (null (cdr (assoc (car current) keywords)))
+               (not (and ignore-unknown (null (cdr current)))))
       (error "Missing value for keyword `%s'" (car current)))
     (cons (nreverse positional) (nreverse keywords))))
 
-(defun concept--funcall-resolve (positional keywords function)
+(defun concept--funcall-resolve (positional keywords function &optional ignore-unknown)
   "Assemble the final argument list for FUNCTION.
 POSITIONAL is a list of value strings and KEYWORDS an alist mapping
 keyword names to lists of value strings, as returned by
 `concept-funcall-parse-string-args'.  Return a list of Lisp values
 ready for FUNCTION, filling gaps between supplied optional arguments
 with nil and appending the `&rest' parameter last.  Signal an error
-naming any required argument that was not supplied."
+naming any required argument that was not supplied.
+
+When IGNORE-UNKNOWN is non-nil, keywords that match no parameter of
+FUNCTION are silently dropped rather than signalled."
   (let* ((arglist (ignore-errors (help-function-arglist function t)))
          (norm    (concept--funcall-normalize-arglist arglist))
          (req     (nth 0 norm))
@@ -15098,15 +15102,18 @@ naming any required argument that was not supplied."
           (let* ((name  (car kw))
                  (raw   (cdr kw))
                  (param (concept--funcall-match-param name all)))
-            (unless param
-              (error "Unknown keyword `%s' for `%S'" name function))
-            (if (and rest (eq param rest))
-                (setq rest-vals
-                      (append rest-vals
-                              (mapcar #'concept--funcall-convert-value raw)))
+            (cond
+             ((null param)
+              (unless ignore-unknown
+                (error "Unknown keyword `%s' for `%S'" name function)))
+             ((and rest (eq param rest))
+              (setq rest-vals
+                    (append rest-vals
+                            (mapcar #'concept--funcall-convert-value raw))))
+             (t
               (let ((idx (seq-position params param #'eq)))
                 (aset slots idx (concept--funcall-convert-value (car raw)))
-                (aset filled idx t)))))
+                (aset filled idx t))))))
         ;; Positional values fill the remaining slots, in order.
         (let ((pos positional) (idx 0))
           (while (< idx (length params))
@@ -15149,14 +15156,15 @@ naming any required argument that was not supplied."
             (when rest (setq args (append args rest-vals)))
             args))))))
 
-(defun concept-funcall-with-string-args (function string)
+(defun concept-funcall-with-string-args (function string &optional ignore-unknown)
   "Invoke FUNCTION with arguments parsed from STRING.
-See `concept-funcall-parse-string-args' for the syntax accepted, and
-`concept--funcall-resolve' for how the parsed values are mapped onto
-FUNCTION's formal parameters."
-  (let ((parsed (concept-funcall-parse-string-args string function)))
+When IGNORE-UNKNOWN is non-nil, keywords that name no parameter of
+FUNCTION are ignored rather than signalling an error."
+  (let ((parsed (concept-funcall-parse-string-args
+                 string function ignore-unknown)))
     (apply function
-           (concept--funcall-resolve (car parsed) (cdr parsed) function))))
+           (concept--funcall-resolve (car parsed) (cdr parsed)
+                                     function ignore-unknown))))
 
 ;;; --- END
 
