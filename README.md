@@ -1696,6 +1696,64 @@ I think I should add a universal prefix argument for barfing and slurping:
 
 Barfing could move all resources to the previous idea. Slurping could move them to the next one. Even better, depending on what the universal argument was, barfing could move a single resource back many ideas, or all resource back many ideas. The same goes for slurping.
 
+This is implemented!
+
+### Yet another minor relationship template expansion function to write
+
+`concept-expand-process-relationships` should fill out process related concepts.
+
+```
+~ processes
+| :include
+| started-processes
+| not-started-processes
+~ started-processes
+| :include
+| stopped-processes
+~ stopped-processes
+| :include
+| paused-processes
+| aborted-processes
+| finished-processes
+~ started-processes
+| :include
+| running-processes
+~ processes
+| :include
+| not-running-processes
+~ not-running-processes
+| :include
+| stopped-processes
+| not-started-processes
+```
+
+I imagine it takes some extra arguments to handle things like:
+
+```
+~ processes
+| :include
+| batch-processes
+| continuous-processes
+```
+
+or:
+
+```
+~ aborted-processes
+| :include
+| killed-processes
+```
+
+Anyway, think about that at some point. I've noticed that such concepts are applicable to physical processes, mental processes, and computational processes, including specific variants like threads.
+
+### Two more resource template expansion functions to gather files for searching
+
+I would like a directory file expansion template which takes as input a list of paths and looks recursively under them to find source code files. I would also like a similar template which finds plain text readable files.
+
+The goal of such resources is to enable full text search for prose and arbitrary patterns including code via the trigram.el and xapian.el infrastructure I'm developing.
+
+What I've found is that this requires infrastructure for classifying files as either binary or plain text. Some XML or other markup looking things like SVG actually "images", but for the most XML we need to see those as plain text data files. Those include .csv, .eld, and .json files. Then there are configuration files like .gitignore and .gitattributes. I guess those are called TOML files? I'd like to be able to detect those separately as well.
+
 <!-- Local Variables: -->
 <!-- jinx-local-words: "Gemtext Gephi canonicalization comint cond dired elisp mailcap minibuffer notmuch tempel" -->
 <!-- End: -->
