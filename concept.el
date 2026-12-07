@@ -4862,6 +4862,153 @@ or nil (which becomes the empty string).  NAME is used in the error."
         (t (user-error "%s should be a string or a function of a string which returns a string!  Got: %S"
                        name value))))
 
+(defcustom concept-plain-text-file-extensions
+  '("gmi" "org" "txt" "md" "markdown" "rst" "adoc" "asciidoc" "text" "tex")
+  "Extensions treated as plain text for concept map resource indexing."
+  :type '(repeat string)
+  :group 'concept)
+
+(defcustom concept-plain-text-extensionless-files
+  '("readme" "license" "copying" "install" "changelog" "contributing" "security"
+    "support" "authors" "contributors" "contribute" "notice" "patents" "version"
+    "news" "faq" "bugs" "thanks" "todo" "codeowners" "roadmap")
+  "File names treated as plain text for concept map resource indexing."
+  :type '(repeat string)
+  :group 'concept)
+
+(defcustom concept-plain-text-file-regexps
+  '("[A-Z.]+[0-9]*")
+  "Regular expression patterns treated as plain text for concept map resource indexing."
+  :type '(repeat string)
+  :group 'concept)
+
+(defun concept-list-text-file-resources ()
+  "Return paths of plain-text `file:' resources referenced in this concept map."
+  (save-excursion
+    (goto-char (point-min))
+    (let (text-files)
+      (while (re-search-forward "^[ \t]*| *file:[ \t]*$" nil t)
+        (dolist (path (concept-get-attribute-data))
+          (setq path (and path (string-trim path)))
+          (when (and path (not (string-empty-p path)))
+            (setq path (expand-file-name path))
+            (when (and (concept--plain-text-p path)
+                       (not (member path text-files)))
+              (push path text-files)))))
+      (nreverse text-files))))
+
+(defun concept--plain-text-p (path)
+  "Return non-nil when PATH is a readable file of plain human prose.
+Qualifies when PATH exists, is readable, is not a directory, and its
+extension is in `concept-plain-text-file-extensions', its extensionless
+base is in `concept-plain-text-extensionless-files', or its base matches
+one of `concept-plain-text-file-regexps'."
+  (let ((path (expand-file-name path)))
+    (and (file-exists-p path)
+         (file-readable-p path)
+         (not (file-directory-p path))
+         (let ((ext  (file-name-extension path))
+               (base (file-name-base path)))
+           (or (and ext
+                    (member (downcase ext)
+                            concept-plain-text-file-extensions))
+               (member (downcase base)
+                       concept-plain-text-extensionless-files)
+               (seq-some (lambda (rx)
+                           (string-match-p (concat "\\`" rx "\\'") base))
+                         concept-plain-text-file-regexps))))))
+
+
+(defun concept-list-text-files (directory)
+  "Return absolute paths of likely prose text files under DIRECTORY.
+Directories named in `concept-list-source-ignored-directories' are not
+descended into."
+  (seq-filter #'concept--plain-text-p
+              (directory-files-recursively
+               directory ""
+               nil
+               (lambda (path)
+                 (not (member (file-name-nondirectory
+                               (directory-file-name path))
+                              concept-list-source-ignored-directories))))))
+
+(defun concept-expand-text-file-resources (directory &optional filter-regexp)
+  "Generate a resource block listing plain text files holding human prose."
+  (let ((files (seq-filter (lambda (path)
+                             (or (null filter-regexp)
+                                 (string-match-p filter-regexp path)))
+                           (concept-list-text-files directory))))
+    (unless files
+      (user-error "No source files found inside directory: %s"
+                  (file-name-base directory)))
+    (with-temp-buffer
+      (insert "@ document\n| file:")
+      (dolist (file files)
+        (insert (format "\n| {%s}" file)))
+      (buffer-string))))
+
+(defcustom concept-list-source-ignored-directories
+  '(".git" ".hg" ".svn"
+    "node_modules" ".cache" "__pycache__"
+    ".tox" ".venv" "venv" ".mypy_cache" ".pytest_cache"
+    "target" "dist" "build" "_build"
+    ".gradle" ".idea" ".vscode")
+  "Directory names `concept-list-source-files' does not descend into.
+Matched against each directory's basename, so `.git' is skipped
+wherever it appears in the tree."
+  :type '(repeat string)
+  :group 'concept)
+
+(defun concept--source-file-p (file)
+  "Return non-nil if FILE looks like a source code file."
+  (and
+   (file-regular-p file)
+   ;; not binary: no NUL byte in the first 8 KiB
+   (with-temp-buffer
+     (insert-file-contents-literally file nil 0 8192)
+     (not (string-match-p "\0" (buffer-string))))
+   (or
+    ;; filename maps to a prog-mode-derived major mode
+    (seq-some (lambda (pair)
+                (and (string-match-p (car pair) file)
+                     (let ((mode (cdr pair)))
+                       (and (symbolp mode)
+                            (provided-mode-derived-p mode 'prog-mode)))))
+              auto-mode-alist)
+    ;; any shebang
+    (with-temp-buffer
+      (insert-file-contents-literally file nil 0 256)
+      (goto-char (point-min))
+      (looking-at-p "#!")))))
+
+(defun concept-list-source-files (dir)
+  "Return absolute paths of likely source files under DIR.
+Directories named in `concept-list-source-ignored-directories' are not descended
+into."
+  (seq-filter #'concept--source-file-p
+              (directory-files-recursively
+               dir ""
+               nil
+               (lambda (path)
+                 (not (member (file-name-nondirectory
+                               (directory-file-name path))
+                              concept-list-source-ignored-directories))))))
+
+(defun concept-expand-source-file-resources (directory &optional filter-regexp)
+  "Generate a resource block listing source code files."
+  (let ((files (seq-filter (lambda (path)
+                             (or (null filter-regexp)
+                                 (string-match-p filter-regexp path)))
+                           (concept-list-source-files directory))))
+    (unless files
+      (user-error "No source files found inside directory: %s"
+                  (file-name-base directory)))
+    (with-temp-buffer
+      (insert "@ source\n| file:")
+      (dolist (file files)
+        (insert (format "\n| {%s}" file)))
+      (buffer-string))))
+
 (defun concept-expand-list-resources (includes &optional excludes focus prefix suffix)
   "Generate the data needed to quickly construct a resource template.
 
