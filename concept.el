@@ -4862,11 +4862,164 @@ or nil (which becomes the empty string).  NAME is used in the error."
         (t (user-error "%s should be a string or a function of a string which returns a string!  Got: %S"
                        name value))))
 
+(defcustom concept-image-file-extensions
+  '("png" "jpg" "jpeg" "jpe" "gif" "svg" "xpm" "xbm" "pbm" "pgm" "ppm"
+    "pnm" "ico" "bmp" "tif" "tiff" "webp" "heic" "avif" "psd" "xcf")
+  "Extensions naming image files; never indexed as prose."
+  :type '(repeat string) :group 'concept)
+
+(defcustom concept-data-file-extensions
+  '("xml" "sgml" "dtd" "xsd" "xsl" "xslt" "json" "jsonl" "ndjson"
+    "yaml" "yml" "toml" "ini" "cfg" "conf" "properties" "env"
+    "csv" "tsv" "eld" "plist" "desktop" "service" "spec"
+    "po" "pot" "patch" "diff")
+  "Extensions naming structured or machine-generated text.
+These are text, but not prose: excluded from the Xapian index."
+  :type '(repeat string) :group 'concept)
+
+(defconst concept--probe-length 8192
+  "Bytes read from a file when sniffing its content.")
+
+(defun concept--file-prefix (file)
+  "Return the first `concept--probe-length' bytes of FILE, or nil.
+The result is a unibyte string, so byte tests are unambiguous."
+  (when (file-regular-p file)
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (condition-case nil
+          (insert-file-contents-literally file nil 0 concept--probe-length)
+        (file-error nil))
+      (buffer-string))))
+
 (defcustom concept-plain-text-file-extensions
   '("gmi" "org" "txt" "md" "markdown" "rst" "adoc" "asciidoc" "text" "tex")
   "Extensions treated as plain text for concept map resource indexing."
   :type '(repeat string)
   :group 'concept)
+
+(defun concept--prose-name-p (path)
+  "Non-nil when PATH's name marks it as prose."
+  (let ((ext  (and (file-name-extension path)
+                   (downcase (file-name-extension path))))
+        (base (downcase (file-name-base path))))
+    (or (and ext (member ext concept-plain-text-file-extensions))
+        (member base concept-plain-text-extensionless-files)
+        (seq-some (lambda (rx) (string-match-p (concat "\\`" rx "\\'") base))
+                  concept-plain-text-file-regexps))))
+
+(defun concept--shebang-p (file)
+  "Non-nil when FILE begins with `#!'."
+  (let ((head (concept--file-prefix file)))
+    (and head (string-prefix-p "#!" head))))
+
+(defun concept--binary-file-p (file)
+  "Non-nil when FILE's prefix contains a NUL byte."
+  (let ((head (concept--file-prefix file)))
+    (and head (string-match-p "\0" head))))
+
+(defvar concept-source-file-extensions
+  '("awk" "sh" "bash" "csh" "zsh" "ksh" "fish"
+    "c" "h" "cc" "cpp" "cxx" "hpp" "java" "cs"
+    "el" "lisp" "clj" "scm" "rkt" "ml" "hs"
+    "py" "pl" "pm" "rb" "lua" "php" "tcl"
+    "js" "mjs" "cjs" "ts" "tsx" "jsx" "go" "rs" "swift"
+    "asm" "r" "s" "f" "f90" "m4" "am" "ac" "mk" "cmake")
+  "File extensions naming programming-language source files.
+Files with one of these are never treated as prose, even when the
+same extension is also used for a text format.")
+
+(defun concept--classify-file (path)
+  "Classify PATH for resource indexing.
+Return one of `binary', `image', `data', `source', `prose', or `other'.
+Name-based tests run first, so most files are classified unopened."
+  (let* ((path (expand-file-name path))
+         (ext  (and (file-name-extension path)
+                    (downcase (file-name-extension path)))))
+    (cond
+     ((not (file-regular-p path)) 'other)
+     ;; --- name-only exclusions: no I/O -------------------------------
+     ((member ext concept-image-file-extensions)  'image)
+     ((member ext concept-data-file-extensions)   'data)
+     ((member ext concept-source-file-extensions) 'source)
+     ((concept--prog-mode-file-p path)            'source)
+     ;; A shebang is two bytes, but only probe where one is likely.
+     ((and (or (null ext) (file-executable-p path))
+           (concept--shebang-p path))             'source)
+     ;; --- only survivors are opened ----------------------------------
+     ((not (concept--prose-name-p path))          'other)
+     (t (let ((head (concept--file-prefix path)))
+          (cond ((or (null head) (string-empty-p head)) 'other)
+                ((string-match-p "\0" head)             'binary)
+                ((string-prefix-p "#!" head)            'source)
+                ((and ext (image-supported-file-p path)) 'image)
+                (t                                      'prose)))))))
+
+(defun concept--plain-text-p (path)
+  "Non-nil when PATH is plain prose worth indexing."
+  (eq (concept--classify-file path) 'prose))
+
+(defun concept--source-file-p (path)
+  "Non-nil when PATH is a programming-language source file."
+  (eq (concept--classify-file path) 'source))
+
+(defcustom concept-source-interpreters
+  '("sh" "bash" "dash" "zsh" "ksh" "csh" "tcsh" "fish"
+    "python[0-9.]*" "perl[0-9.]*" "ruby[0-9.]*" "node" "deno" "bun"
+    "Rscript" "R" "lua" "php[0-9.]*" "tclsh" "wish" "awk" "gawk" "mawk"
+    "sed" "guile" "sbcl" "clisp" "emacs" "julia" "octave"
+    "swift" "groovy" "elixir" "escript" "raku" "crystal")
+  "Regexps matching interpreters that mark a file as source code.
+Checked against the interpreter named on a file's `#!' line, so a
+script is recognized even when its major mode is unknown, aliased, or
+not yet loaded (as with ESS's `R-mode')."
+  :type '(repeat regexp) :group 'concept)
+
+(defun concept--shebang-interpreter (file)
+  "Return the interpreter named on FILE's `#!' line, or nil.
+Uses `auto-mode-interpreter-regexp', so `#!/usr/bin/env python3'
+yields \"python3\"."
+  (let ((head (concept--file-prefix file)))
+    (when (and head (string-prefix-p "#!" head))
+      (with-temp-buffer
+        (insert head)
+        (goto-char (point-min))
+        (when (looking-at auto-mode-interpreter-regexp)
+          (let ((interpreter (match-string 2)))
+            (unless (string-empty-p interpreter) interpreter)))))))
+
+(defun concept--mode-prog-p (mode)
+  "Non-nil when MODE is, or derives from, `prog-mode'.
+MODE may be an autoloaded mode whose library is not yet loaded; the
+library is then loaded, so the ancestry is known rather than guessed."
+  (and (symbolp mode)
+       (or (provided-mode-derived-p mode 'prog-mode)
+           (when (autoloadp (symbol-function mode))
+             (ignore-errors
+               (load (nth 1 (symbol-function mode)) nil t))
+             (provided-mode-derived-p mode 'prog-mode)))))
+
+(defun concept--prog-mode-file-p (file)
+  "Non-nil when FILE is source code.
+Decided from the file name via `auto-mode-alist', and, when the name is
+inconclusive, from the `#!' line via `interpreter-mode-alist' and
+`concept-source-interpreters'."
+  (or (seq-some (lambda (pair)
+                  (and (string-match-p (car pair) file)
+                       (concept--mode-prog-p (cdr pair))))
+                auto-mode-alist)
+      ;; Reading the first line is only worth it for files that could
+      ;; plausibly carry a shebang.
+      (and (or (null (file-name-extension file))
+               (file-executable-p file))
+           (let ((interpreter (concept--shebang-interpreter file)))
+             (and interpreter
+                  (or (seq-some (lambda (rx) (string-match-p rx interpreter))
+                                concept-source-interpreters)
+                      (concept--mode-prog-p
+                       (seq-some (lambda (cell)
+                                   (and (string-match-p (car cell) interpreter)
+                                        (cdr cell)))
+                                 interpreter-mode-alist))))))))
 
 (defcustom concept-plain-text-extensionless-files
   '("readme" "license" "copying" "install" "changelog" "contributing" "security"
@@ -4882,8 +5035,12 @@ or nil (which becomes the empty string).  NAME is used in the error."
   :type '(repeat string)
   :group 'concept)
 
-(defun concept-list-text-file-resources ()
-  "Return paths of plain-text `file:' resources referenced in this concept map."
+(defun concept-list-plain-text-file-resources ()
+  "Return paths of plain-text `file:' resources referenced in this concept map.
+
+By \"plain text\", we refer to plain text prose files. These are files
+it makes sense to search through using natural language search tools
+like those provided by the xapian search engine."
   (save-excursion
     (goto-char (point-min))
     (let (text-files)
@@ -4892,34 +5049,13 @@ or nil (which becomes the empty string).  NAME is used in the error."
           (setq path (and path (string-trim path)))
           (when (and path (not (string-empty-p path)))
             (setq path (expand-file-name path))
-            (when (and (concept--plain-text-p path)
+            (when (and path
+                       (concept--plain-text-p path)
                        (not (member path text-files)))
               (push path text-files)))))
       (nreverse text-files))))
 
-(defun concept--plain-text-p (path)
-  "Return non-nil when PATH is a readable file of plain human prose.
-Qualifies when PATH exists, is readable, is not a directory, and its
-extension is in `concept-plain-text-file-extensions', its extensionless
-base is in `concept-plain-text-extensionless-files', or its base matches
-one of `concept-plain-text-file-regexps'."
-  (let ((path (expand-file-name path)))
-    (and (file-exists-p path)
-         (file-readable-p path)
-         (not (file-directory-p path))
-         (let ((ext  (file-name-extension path))
-               (base (file-name-base path)))
-           (or (and ext
-                    (member (downcase ext)
-                            concept-plain-text-file-extensions))
-               (member (downcase base)
-                       concept-plain-text-extensionless-files)
-               (seq-some (lambda (rx)
-                           (string-match-p (concat "\\`" rx "\\'") base))
-                         concept-plain-text-file-regexps))))))
-
-
-(defun concept-list-text-files (directory)
+(defun concept-list-plain-text-files (directory)
   "Return absolute paths of likely prose text files under DIRECTORY.
 Directories named in `concept-list-source-ignored-directories' are not
 descended into."
@@ -4932,12 +5068,12 @@ descended into."
                                (directory-file-name path))
                               concept-list-source-ignored-directories))))))
 
-(defun concept-expand-text-file-resources (directory &optional filter-regexp)
+(defun concept-expand-plain-text-file-resources (directory &optional filter-regexp)
   "Generate a resource block listing plain text files holding human prose."
   (let ((files (seq-filter (lambda (path)
                              (or (null filter-regexp)
                                  (string-match-p filter-regexp path)))
-                           (concept-list-text-files directory))))
+                           (concept-list-plain-text-files directory))))
     (unless files
       (user-error "No source files found inside directory: %s"
                   (file-name-base directory)))
@@ -4959,35 +5095,13 @@ wherever it appears in the tree."
   :type '(repeat string)
   :group 'concept)
 
-(defun concept--source-file-p (file)
-  "Return non-nil if FILE looks like a source code file."
-  (and
-   (file-regular-p file)
-   ;; not binary: no NUL byte in the first 8 KiB
-   (with-temp-buffer
-     (insert-file-contents-literally file nil 0 8192)
-     (not (string-match-p "\0" (buffer-string))))
-   (or
-    ;; filename maps to a prog-mode-derived major mode
-    (seq-some (lambda (pair)
-                (and (string-match-p (car pair) file)
-                     (let ((mode (cdr pair)))
-                       (and (symbolp mode)
-                            (provided-mode-derived-p mode 'prog-mode)))))
-              auto-mode-alist)
-    ;; any shebang
-    (with-temp-buffer
-      (insert-file-contents-literally file nil 0 256)
-      (goto-char (point-min))
-      (looking-at-p "#!")))))
-
-(defun concept-list-source-files (dir)
+(defun concept-list-source-files (directory)
   "Return absolute paths of likely source files under DIR.
 Directories named in `concept-list-source-ignored-directories' are not descended
 into."
   (seq-filter #'concept--source-file-p
               (directory-files-recursively
-               dir ""
+               directory ""
                nil
                (lambda (path)
                  (not (member (file-name-nondirectory
