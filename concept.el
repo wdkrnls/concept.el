@@ -8959,9 +8959,8 @@ These brackets can hold just about any kind of data."
             (setq count (1+ count))))
         count))))
 
-(defun concept-expand-combinatorial-relationship-block ()
+(defun concept-inflate-combinatorial-relationship-block ()
   "Expand a combinatorial block."
-  ;; TODO: rename this so that it isn't confused with template expansion functions
   (interactive)
   (let ((line-move-visual nil))
     (when (and (concept-in-relationship-block)
@@ -16760,7 +16759,7 @@ uses majority vote to decide on the prefix/suffix."
 (define-key concept-mode-map (kbd "C-c C-M-n")     #'concept-goto-next-boundary-dwim)
 (define-key concept-mode-map (kbd "C-c C-M-p")     #'concept-goto-previous-boundary-dwim)
 (define-key concept-mode-map (kbd "C-c C-p")       #'concept-goto-previous-dwim)
-(define-key concept-mode-map (kbd "C-c C-e")       #'concept-expand-combinatorial-relationship-block)
+(define-key concept-mode-map (kbd "C-c C-e")       #'concept-inflate-combinatorial-relationship-block)
 (define-key concept-mode-map (kbd "C-c g v")       #'concept-view-combinatorial-groups)
 (define-key concept-mode-map (kbd "C-c g e")       #'concept-edit-combinatorial-groups)
 (define-key concept-mode-map (kbd "C-c M-l")       #'concept-set-last-behaviors)
