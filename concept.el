@@ -5543,14 +5543,15 @@ Choose the new concept from initially ordered list of all concepts."
   (when (concept-on-concept-line)
     (let* ((choices (concept-find-all-concepts))
            (current (concept-current-concept))
+           (current* (downcase current))
            (vertico-sort-function nil)
            (pick (completing-read
                   "Concept: "
                   (sort
                    choices
                    (lambda (a b)
-                     (< (string-distance a current)
-                        (string-distance b current))))
+                     (< (string-distance (downcase a) current*)
+                        (string-distance (downcase b) current*))))
                   nil t current)))
       (when (< 0 (length pick))
         (beginning-of-line)
