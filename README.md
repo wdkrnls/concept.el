@@ -1754,6 +1754,12 @@ The goal of such resources is to enable full text search for prose and arbitrary
 
 What I've found is that this requires infrastructure for classifying files as either binary or plain text. Some XML or other markup looking things like SVG actually "images", but for the most XML we need to see those as plain text data files. Those include .csv, .eld, and .json files. Then there are configuration files like .gitignore and .gitattributes. I guess those are called TOML files? I'd like to be able to detect those separately as well.
 
+### Linear Programming, Bayesian Networks, and Markov Decision Processes
+
+The main goal of this modeling work is to achieve a comprehensive concept map faster by providing the user with ranked lists of candidates for potentially missing concepts, missing relationships, missing ideas, and missing idea blocks.
+
+Explore using fast Bayesian Networks with approximate MAP inference or Laplace approximations and Continuous Bernoulli variables for the concepts and probit variables for the latent variables describing the predictors along with Markov Decision Processes to generate the most plausible ideas (from existing category groups and concepts) missing from a concept map. You can also do the same for individual conceptual relationships, exploring adding potential conceptual relationships in order of plausibility.
+
 <!-- Local Variables: -->
 <!-- jinx-local-words: "Gemtext Gephi canonicalization comint cond dired elisp mailcap minibuffer notmuch tempel" -->
 <!-- End: -->
