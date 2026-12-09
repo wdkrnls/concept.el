@@ -5293,6 +5293,26 @@ A resource line starts with an `@' symbol."
           (re-search-backward "^[~@]")
           (concept-on-focus-line)))))
 
+(defun concept-relationship-block-keywords ()
+  (unless (concept-in-relationship-block)
+    (user-error "Only works in a relationship block!"))
+  (save-excursion
+    (concept-goto-current-focus)
+    (let ((k (concept-relationship-keyword-count))
+          keywords)
+      (dotimes (_ k)
+        (concept-goto-next-relationship)
+        (push (concept-current-relationship) keywords))
+      keywords)))
+
+(defun concept-in-relationship-block-with-only-include ()
+  "Test if the conceptual relationship block is of a special type.
+
+There should be only one relationship group and it's keyword should be `:include'."
+  (and (concept-in-relationship-block)
+       (= 1 (concept-relationship-group-count))
+       (string= "include" (car (concept-relationship-block-keywords)))))
+
 (defun concept-on-relationship-line ()
   "Test if the current line is a relationship line."
   (and (not (concept-in-resource-block))
@@ -15631,6 +15651,30 @@ will be marked."
              (activate-mark)))
           (t (concept-activate-temporary-block-region)))))
 
+(defun concept-invert-block-relationships ()
+  "Invert a single-source `:include' relationship block at point."
+  (interactive)
+  (unless (concept-in-relationship-block-with-only-include)
+    (user-error "Not inside an :include-only relationship block"))
+  (let* ((source  (concept-current-focus))
+         (extent  (concept-find-relationship-block-extent t))
+         (start   (car extent))
+         (end     (cdr extent))
+         (targets (save-excursion
+                    (concept-goto-current-focus)
+                    (concept-goto-next-relationship)
+                    (concept-get-child-concepts))))
+    (unless targets
+      (user-error "No include targets found in relationship group!"))
+    (atomic-change-group
+      (delete-region start end)
+      (goto-char start)
+      (insert (mapconcat
+               (lambda (target)
+                 (format "~ %s\n| :include\n| %s" target source))
+               targets
+               "\n")))))
+
 (defun concept-kill-last-temporary-block-region ()
   "Kill the whole temporary block region at or before point."
   (when (derived-mode-p 'concept-mode)
@@ -16711,6 +16755,7 @@ uses majority vote to decide on the prefix/suffix."
 (define-key concept-mode-map (kbd "C-c M-i g")     #'concept-insert-new-relationship-group)
 (define-key concept-mode-map (kbd "C-c M-i r")     #'concept-insert-new-resource-block)
 (define-key concept-mode-map (kbd "C-c M-i t")     #'concept-enter-new-tempel-template)
+(define-key concept-mode-map (kbd "C-c M-i i")     #'concept-invert-block-relationships)
 (define-key concept-mode-map (kbd "M-RET")         #'concept-add-new-data)
 (define-key concept-mode-map (kbd "<tab>")         #'concept-change-dwim)
 (define-key concept-mode-map (kbd "C-M-i")         #'concept-change-dwim)
