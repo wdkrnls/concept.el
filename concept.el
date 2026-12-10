@@ -15651,6 +15651,46 @@ will be marked."
              (activate-mark)))
           (t (concept-activate-temporary-block-region)))))
 
+(defun concept-mark-data-dwim ()
+  "Mark the data associated with a concept map element at point.
+Unlike `concept-copy-data-dwim', this doesn't put any data on the `kill-ring'."
+  (interactive)
+  (let (beg end)
+    (cond ((and (concept-on-exposition-line)
+                (concept-inside-delimiters-p))
+           (let* ((opening (concept-current-delimiter))
+                  (closing (concept-closing-delimiter opening)))
+             (setq beg (1+ (search-backward opening (line-beginning-position) t)))
+             (setq end (1- (search-forward closing (line-end-position) t)))))
+          ((concept-on-relationship-line)
+           (end-of-line)
+           (backward-sexp)
+           (setq beg (point)
+                 end (line-end-position)))
+          ((concept-on-attribute-line)
+           (beginning-of-line)
+           (re-search-forward "[ ]+")
+           (setq beg (point))
+           (let ((colon (save-excursion
+                          (search-forward ":" (line-end-position) t))))
+             (setq end (if colon (1- colon) (point-max)))))
+          ((or (concept-on-concept-line)
+               (concept-on-resource-line))
+           (end-of-line)
+           (backward-sexp)
+           (setq beg (point)
+                 end (line-end-position))))
+    (when (and beg end)
+      (goto-char beg)
+      (set-mark end)
+      (activate-mark)
+      (message "Marked: %s"
+               (replace-regexp-in-string
+                "\n+" " "
+                (truncate-string-to-width
+                 (string-trim (buffer-substring-no-properties beg end))
+                 60 nil nil " ... (truncated)"))))))
+
 (defun concept-invert-block-relationships ()
   "Invert a single-source `:include' relationship block at point."
   (interactive)
@@ -16842,6 +16882,10 @@ uses majority vote to decide on the prefix/suffix."
 (define-key concept-mode-map (kbd "C-c C-M-f")     #'concept-show-followable-mode)
 (define-key concept-mode-map (kbd "C-c M-t")       #'concept-enter-new-tempel-template)
 (define-key concept-mode-map (kbd "C-M-h")         #'concept-mark-block)
+(define-key concept-mode-map (kbd "C-c m b")       #'concept-mark-block)
+(define-key concept-mode-map (kbd "C-c m i")       #'concept-mark-idea)
+(define-key concept-mode-map (kbd "C-c m g")       #'concept-mark-group)
+(define-key concept-mode-map (kbd "C-c m d")       #'concept-mark-data-dwim)
 (define-key concept-mode-map (kbd "C-c M-b")       #'concept-mark-block)
 (define-key concept-mode-map (kbd "C-c C-M-b")     #'concept-mark-idea)
 (define-key concept-mode-map (kbd "C-c M-g")       #'concept-mark-group)
