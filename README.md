@@ -1760,6 +1760,253 @@ The main goal of this modeling work is to achieve a comprehensive concept map fa
 
 Explore using fast Bayesian Networks with approximate MAP inference or Laplace approximations and Continuous Bernoulli variables for the concepts and probit variables for the latent variables describing the predictors along with Markov Decision Processes to generate the most plausible ideas (from existing category groups and concepts) missing from a concept map. You can also do the same for individual conceptual relationships, exploring adding potential conceptual relationships in order of plausibility.
 
+### Full text search capabilities
+
+Users should have access to multiple search tools within concept buffers. full text search tools like xapian should provide a query system which is more powerful than plain conceptual relationship block or resource block searches since they could also factor in block size details or pieces of data beyond the network structure. Quick  regular expression search across all text files of relevance to understanding the concept map is also of considerable interest. Finally, nearest neighbor concepts in meaning conditioned on whether they don't hold a set of off limits substrings (which may be empty) is also of interest. If I have already expressed a concept before, but used different words, I want to know. Whereas, living-things-that-eat and living-things-that-eat-meat are obvioisly quite close in meaning but are usually of no concern to the concept map developer.
+
+### Network-powered code and concept map search
+
+I already have search tools for finding related ideas and resources. I have also started working on tools for searching for data outside of Emacs using fast regular expression search via trigram indexes a la codesearch and through human languages via Emacs bindings to xapian.el, and via semantic embedding search using a small language model.
+
+What is missing is a search tool for querying interesting sub-maps from the whole concept map. This is a far more enterprising endeavor than searching merely for sets of individual, if related, ideas and resources, but it also gives far more power to the concept map user to process and thus comprehensively understand the contents held by the overall map.
+
+It relies on understanding that concept maps are forests of directed acyclic graph (DAG) networks. In other words, concept maps are one or more DAGs shoved together into the same place, with the hope that eventually, after substantial work by one or more researchers interested in achieving an comprehensive understanding, all of these will find their home under `~ things` so there is a single well curated DAG representing an individual or collective understanding of a subject. In the wild, maps suffer from dependency cycles all the time during development, but `concept.el` already gives the user the ability to find those and remove them.
+
+How, then shall this new search tool be implemented? I realized that it might be done by building on the ideas trailblazed by the nauty program: a mathematical graph analysis library which has already been packaged in Guix. Nauty doesn't provide a query system out of the box like Xapian does. It merely provides the ability to give canonical names to structural patterns in directed and bipartite graph networks. Concept maps, while also DAGs, are bipartite graphs linking two concepts by means of intermediate relationships.
+
+Then I realized that if I could combine canonical names for these sort of networks, and I could pick a set of anchors which cleanly define a sub-network, then I only have to consider three cases.
+
+1. computing the canonical name for the whole graph
+2. computing a canonical name for a graph from its start down to some lower level before its "end"
+3. computing a canonical name from an intermediate location within the graph down to the bottom
+
+In the past months as part of an effort to develop a command loop menuing system for configuring a combinatorial template expansion procedure, `concept.el` gained the ability to handle a data format which generalized the triples used for idea and resource searches. The key features of those triples (and now tuples) was that you could "negate" each element of the triple, where it's up to the developer to decide what negation means in the context of their application. For the sub-map query application, "negation" means to anchor the query by a relationship name. Lacking a negation, the query gets anchored by a concept name. I'm envisioning this leading to a query language which looks like this:
+
+> main-concept-anchor~aux-anchor-concept-anchor~@aux-relationship-anchor~4~2~0
+
+The first symbol (before the first ~) is main concept anchor. It marks the spot in the concept map around which we seek our sub-map. The second symbol is an auxiliary anchor, whose primary purpose is to disambiguate among multiple possible matches for the main anchor by looking up-wick of it within the concept map. The third symbol looks down-wick of the main anchor for a matching auxiliary anchor. The fourth symbol is a number which can override the useful default query behavior of choosing the sub-map which is bounded above by the up-anchor. Similarly, the fifth symbol is a number which can override the default query behavior of choosing the sub-map which is bounded below by the down-anchor. The sixth symbol is a numeric selector which picks the index of all the matching sub-maps in the overall concept map.
+
+Thinking about the query I'd like to make helps me refine my ideas for the underlying library which builds upon the ideas of nauty. One aspect which I hadn't appreciated until I tried to think about what the query system for concept maps looked like was that I want to be able to perform substring matching on the anchors, and that I also am interested in performing joint substring search across all anchors. This mimics the way that conceptual relationship block and resource block queries are implemented already. To specify multiple partial strings to match, use : (which we might switch to another character in the future). Similarly, just as with relationship block and resource block queries, I also want to be able to use ^ and $ to specify exact name matches or atleast exact prefix or suffix matches. Again, just as with relationship block and resource block queries, full regular expressions seem like too much of a headache for what you get.
+
+For example, suppose I'm interested in `tigers`.
+
+```map
+~ living-beings
+| :include
+| animals
+| plants
+| microbes
+| fungus
+~ animals
+| :include
+| animals-with-tongues
+| animals-with-teeth
+~ animals-with-tongues
+| :include
+| animals-with-teeth-on-their-tongues
+~ animals-with-teeth
+| :include
+| animals-with-teeth-on-their-tongues
+~ animals-with-tongues
+| :include
+| mammals
+~ animals-with-teeth
+| :include
+| mammals
+~ mammals
+| :include
+| cats
+~ cats
+| :include
+| small-cats
+| large-cats
+~ large-cats
+| :include
+| tigers
+| lions
+~ tigers
+| :include
+| bengal-tigers
+| sumatran-tigers
+| siberian-tigers
+| indochinese-tigers
+| south-china-tigers
+| malayan-tigers
+~ animals-with-teeth-on-their-tongues
+| :include
+| tigers
+```
+
+Then we can write the simple query below:
+
+> ^tiger$~@in
+
+gives:
+
+```map
+~ large-cats
+| :include
+| tigers
+| lions
+~ tigers
+| :include
+| bengal-tigers
+| sumatran-tigers
+| siberian-tigers
+| indochinese-tigers
+| south-china-tigers
+| malayan-tigers
+```
+
+The results of this query are shown in a read-only buffer named according to the main anchoring substring, `tiger`, the computed canonical name for this subgraph pattern, the buffer name of the concept map, and the cryptographic hash of the version of the concept map file at indexing time, which is likely done very close to the query time.
+
+Note, that by default the `@in` auxiliary anchor tries to match the nearest ancestor first. In this case the `@` means that it is looking to anchor on a relationship. Then, the next auxiliary anchor substring `inc` looks for an ancestor as well, but having arrived at the same one as before, it switches to looking down from the anchor and includes all the direct connections from the matching `:include`.
+
+Now consider the more complex query:
+
+> ^tiger$~@include~@include
+
+In this situation, the anchor must match both `tiger` and `suma` substrings. Unfortunately, there is no downstream `@inc`, so this query fails because there is no downstream match for `@inc` from `sumatran-tiger`. However, the related query droping the third clause matches:
+
+> tiger~@in:suma
+
+```map
+~ tigers
+| :include
+| bengal-tigers
+| sumatran-tigers
+| siberian-tigers
+| indochinese-tigers
+| south-china-tigers
+| malayan-tigers
+```
+
+Now, suppose we want to tighten the query farther. We could just type out the concept match:
+
+> tiger:suma
+
+This would give:
+
+```map
+~ tigers
+| :include
+| sumatran-tigers
+```
+
+A query against a concept map always returns a block of one or more ideas. By turning the right knobs, these ideas can either be full or partial conceptual relationship blocks generated from but not equivalent to what is in the original concept map, or they can be full ideas from the map. It depends on the scope of the query.
+
+This is equivalent to:
+
+> tiger~0:suma
+
+What are these numbers on about? They define up and down boundaries of the subgraph "centered" at the main anchor. These boundaries are given by a relative index from the first match of the main anchor. In this case, there are two queries given, which corresponds to asserting that the anchor must match both the substring `tiger` and the substring `suma`. This is slightly different semantics than the underlying subgraph search system. That system for this query would return `sumatran-tiger` and be done. However, for querying concept maps the minimum viable unit of analysis is the conceptual relationship block. So, a minimal conceptual relationship block is returned holding `sumatran-tigers` and their parent concept: `tigers`.
+
+We can extend this query by changing those numbers. The first number given defines the level of ancestors to include in query. Think of it like this: if you want to start with yourself, then enter 0. If you want to start with your parents and their siblings, enter 1. If you want to start with your grand-parents and their siblings, enter 2, and so on.
+
+Consider the modified query:
+
+> tiger~1:suma
+
+This query gives:
+
+```map
+~ tigers
+| :include
+| bengal-tigers
+| sumatran-tigers
+| siberian-tigers
+| indochinese-tigers
+| south-china-tigers
+| malayan-tigers
+```
+
+The second substring match for the anchor will automatically follow the cue of the first when it comes to deciding the scope of the query. However, if it tries to override it, then the maximum wins. So, this query is equivalent to the previous one:
+
+> tiger~1:suma~0
+
+Things get more interesting when we dig deeper within the network. Consider the query:
+
+> tiger~1
+
+This will return:
+
+```map
+~ large-cats
+| :include
+| tigers
+| lions
+~ animals-with-teeth-on-their-tongues
+| :include
+| tigers
+```
+
+Now if I want to expand the scope of the query to include descendents of tigers I add another number.
+
+> tiger~1~1
+
+This then gives:
+
+```map
+~ large-cats
+| :include
+| tigers
+| lions
+~ animals-with-teeth-on-their-tongues
+| :include
+| tigers
+~ tigers
+| :include
+| bengal-tigers
+| sumatran-tigers
+| siberian-tigers
+| indochinese-tigers
+| south-china-tigers
+| malayan-tigers
+```
+
+Since this concept map has nothing deeper than the list of 6 subspecies of tigers, this query is equivalent to:
+
+> tiger~1~2
+
+or more generally:
+
+> tiger~1~10000000
+
+And finally, not that there are multiple substring matches for `tiger`. Ocassionally, we want an exact match. In which case, use the carrot and dollar signs to get an exact match.
+
+> ^tiger$~1
+
+But you can still override the extent of the sub-map and pick from among multiple matching submaps with the query:
+
+> ^tiger$~1~0~1
+
+which gives:
+
+```map
+~ large-cats
+| :include
+| tigers
+```
+
+This is an example of producing a reduced conceptual relationship block from the full block via indexing since the query selection applies to the conceptual relationship network and not the existing ideas. This is a fact I wasn't able to fully appreciate before, either. And this is why this search tool must return a new buffer, rather than being a consult-powered tool. 
+
+while this query:
+
+> tiger~1
+
+means:
+
+```map
+~ large-cats
+| :include
+| tigers
+~ animals-with-teeth-on-their-tongues
+| :include
+| tigers
+```
+
+I'm going to keep thinking about this, but I feel like it's definitely on the right track.
+
 <!-- Local Variables: -->
 <!-- jinx-local-words: "Gemtext Gephi canonicalization comint cond dired elisp mailcap minibuffer notmuch tempel" -->
 <!-- End: -->
