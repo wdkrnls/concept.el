@@ -16720,6 +16720,141 @@ uses majority vote to decide on the prefix/suffix."
               (concept-make-shared-suffix-by-vote)
             (concept-make-shared-suffix-with-focus arg)))))))
 
+(defface concept-suffix-preview-face
+  '((t :inherit highlight))
+  "Face for the pending replacement suffix shown while retitling.")
+
+(defun concept--include-entries ()
+  "Return (NAME START END) for each concept in every `:include' group of the block.
+Works from anywhere inside the block, including relationship lines."
+  (let ((bound (cdr (concept-find-relationship-block-extent t)))
+        entries)
+    (save-excursion
+      (concept-goto-current-focus)
+      (while (and (< (point) bound)
+                  (re-search-forward "^[ ]*| +:include" bound t))
+        (forward-line 1)
+        (while (and (< (point) bound)
+                    (not (eobp))
+                    (looking-at-p "^[ \t]*|")
+                    (not (concept-on-relationship-line)))
+          (let* ((name (concept-current-concept))
+                 (end  (save-excursion (concept--goto-end-of-concept) (point))))
+            (push (list name (- end (length name)) end) entries))
+          (forward-line 1))))
+    (nreverse entries)))
+
+(defun concept--include-shared-suffix (entries)
+  "Majority-vote shared suffix (no leading hyphen) for ENTRIES.
+The focus concept votes with its hyphen tails, or with its whole name when
+it has no hyphen.  Ties break toward the longer suffix."
+  (let* ((focus (save-excursion (concept-goto-current-focus)
+                                (concept-current-concept)))
+         (votes (append (or (concept--entry-hyphen-suffixes focus)
+                            (list focus))
+                        (seq-mapcat #'concept--entry-hyphen-suffixes
+                                    (mapcar #'car entries)))))
+    (when votes
+      (let ((stats (mapcar (lambda (g) (cons (car g) (length g)))
+                           (seq-group-by #'identity votes))))
+        (caar (seq-sort (lambda (a b)
+                          (or (> (cdr a) (cdr b))
+                              (and (= (cdr a) (cdr b))
+                                   (> (length (car a)) (length (car b))))))
+                        stats))))))
+
+(defun concept--include-sites (entries suffix)
+  "Return (START END HYPHEN-P) spans to replace with SUFFIX across the block.
+The focus line contributes a bare match when its name ends in SUFFIX; every
+`:include' data line contributes only when it ends in `-SUFFIX'."
+  (let ((tail (concat "-" suffix))
+        sites)
+    (save-excursion
+      (concept-goto-current-focus)
+      (let ((name (concept-current-concept))
+            (end  (point)))
+        (when (string-suffix-p suffix name)
+          (push (list (- end (length suffix)) end nil) sites))))
+    (dolist (entry entries)
+      (when (string-suffix-p tail (nth 0 entry))
+        (push (list (- (nth 2 entry) (length tail)) (nth 2 entry) t) sites)))
+    sites))
+
+(defun concept--suffix-preview-string (hyphen-p text)
+  "Return the previewed replacement of HYPHEN-P with TEXT."
+  (propertize (if hyphen-p (concat "-" text) text)
+              'face 'concept-suffix-preview-face))
+
+(defun concept--suffix-preview-overlay (site text)
+  "Create a replacing preview overlay at SITE (START END HYPHEN-P) for TEXT."
+  (let ((ov (make-overlay (nth 0 site) (nth 1 site))))
+    (overlay-put ov 'concept-hyphen (nth 2 site))
+    (overlay-put ov 'display (concept--suffix-preview-string (nth 2 site) text))
+    ov))
+
+(defun concept--suffix-preview-update (overlays text)
+  "Redisplay OVERLAYS to show TEXT in place of the original suffix."
+  (dolist (ov overlays)
+    (overlay-put ov 'display
+                 (concept--suffix-preview-string
+                  (overlay-get ov 'concept-hyphen) text))))
+
+(defun concept--include-suffix-commit (sites new)
+  "Replace the suffix spans in SITES with NEW, from the end of the block back."
+  (let ((repls (mapcar (lambda (site)
+                         (list (copy-marker (nth 0 site))
+                               (copy-marker (nth 1 site))
+                               (if (nth 2 site) (concat "-" new) new)))
+                       sites)))
+    (unwind-protect
+        (dolist (r (sort repls (lambda (a b)
+                                 (> (marker-position (nth 0 a))
+                                    (marker-position (nth 0 b))))))
+          (let ((start (nth 0 r))
+                (end   (nth 1 r))
+                (text  (nth 2 r)))
+            (goto-char start)
+            (delete-region start end)
+            (goto-char start)          ; re-anchor: do not trust point after delete
+            (insert text)))
+      (dolist (r repls)
+        (set-marker (nth 0 r) nil)
+        (set-marker (nth 1 r) nil)))))
+
+(defun concept-replace-shared-suffix ()
+  "Replace the shared hyphen suffix throughout the current relationship block.
+The suffix is chosen by majority vote over the focus concept and every concept
+in every `:include' group; lines that do not end in it are skipped.  Type a new
+suffix in the minibuffer to see it previewed in place on every matching line
+within the block.  RET accepts, C-g restores and exits."
+  (interactive)
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (let* ((entries (concept--include-entries))
+         (suffix  (and entries (concept--include-shared-suffix entries)))
+         (sites   (and suffix (concept--include-sites entries suffix)))
+         (new     nil))
+    (unless entries
+      (user-error "No `:include' relationship group in this block"))
+    (unless sites
+      (user-error "No shared suffix found across the `:include' groups"))
+    (let ((overlays (mapcar (lambda (s) (concept--suffix-preview-overlay s suffix))
+                            sites)))
+      (unwind-protect
+          (setq new (minibuffer-with-setup-hook
+                        (lambda ()
+                          (add-hook 'post-command-hook
+                                    (lambda ()
+                                      (concept--suffix-preview-update
+                                       overlays (minibuffer-contents)))
+                                    nil t))
+                      (read-from-minibuffer "New suffix: " suffix)))
+        ;; Also runs on `C-g': the buffer was never modified during preview,
+        ;; so dropping the overlays restores the original text exactly.
+        (mapc #'delete-overlay overlays)))
+    (when (and new (not (string-empty-p new)) (not (string= new suffix)))
+      (concept--include-suffix-commit sites new))))
+
 (defvar concept-minibuffer-history-picker-history nil)
 
 (defvar concept-minibuffer-history-sources
@@ -16796,6 +16931,7 @@ uses majority vote to decide on the prefix/suffix."
 (define-key concept-mode-map (kbd "C-c M-i r")     #'concept-insert-new-resource-block)
 (define-key concept-mode-map (kbd "C-c M-i t")     #'concept-enter-new-tempel-template)
 (define-key concept-mode-map (kbd "C-c M-i i")     #'concept-invert-block-relationships)
+(define-key concept-mode-map (kbd "C-c M-i s")     #'concept-replace-shared-suffix)
 (define-key concept-mode-map (kbd "M-RET")         #'concept-add-new-data)
 (define-key concept-mode-map (kbd "<tab>")         #'concept-change-dwim)
 (define-key concept-mode-map (kbd "C-M-i")         #'concept-change-dwim)
