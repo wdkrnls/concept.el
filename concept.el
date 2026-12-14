@@ -1162,43 +1162,6 @@ network."
 
 (add-to-list 'auto-mode-alist '("\\.map\\'" . concept-mode))
 
-(defun concept--describe-affix (orientation)
-  "Echo the coverage values at which the ORIENTATION affix winner changes."
-  (let* ((entries (concept--include-entries))
-         (kind    (if (eq orientation 'prefix) "Prefix" "Suffix")))
-    (unless entries
-      (user-error "No `:include' relationship group in this block"))
-    (let ((transitions (concept--affix-transitions
-                        (concept--affix-candidates entries orientation))))
-      (unless transitions
-        (user-error "No shared %s candidates found" (downcase kind)))
-      (message "%s transitions at %s."
-               kind
-               (concept--join-english
-                (mapcar (lambda (tr)
-                          (format "%s (%s)"
-                                  (concept--format-coverage (car tr))
-                                  (cdr tr)))
-                        transitions))))))
-
-(defun concept-describe-shared-prefix ()
-  "Echo the coverage values at which the shared prefix winner changes.
-Bind `concept-preferred-affix-coverage' to a listed value to select that
-particular prefix."
-  (interactive)
-  (unless (concept-in-relationship-block)
-    (user-error "Not in a relationship block"))
-  (concept--describe-affix 'prefix))
-
-(defun concept-describe-shared-suffix ()
-  "Echo the coverage values at which the shared suffix winner changes.
-Bind `concept-preferred-affix-coverage' to a listed value to select that
-particular suffix."
-  (interactive)
-  (unless (concept-in-relationship-block)
-    (user-error "Not in a relationship block"))
-  (concept--describe-affix 'suffix))
-
 ;;;; Sorting Concept maps
 
 (defun concept--goto-first-heading ()
@@ -16857,6 +16820,43 @@ The focus line contributes a bare match when its name ends in SUFFIX; every
       (dolist (r repls)
         (set-marker (nth 0 r) nil)
         (set-marker (nth 1 r) nil)))))
+
+(defun concept--describe-affix (orientation)
+  "Echo the coverage values at which the ORIENTATION affix winner changes."
+  (let* ((entries (concept--include-entries))
+         (kind    (if (eq orientation 'prefix) "Prefix" "Suffix")))
+    (unless entries
+      (user-error "No `:include' relationship group in this block"))
+    (let ((transitions (concept--affix-transitions
+                        (concept--affix-candidates entries orientation))))
+      (unless transitions
+        (user-error "No shared %s candidates found" (downcase kind)))
+      (message "%s transitions at %s."
+               kind
+               (concept--join-english
+                (mapcar (lambda (tr)
+                          (format "%s (%s)"
+                                  (concept--format-coverage (car tr))
+                                  (cdr tr)))
+                        transitions))))))
+
+(defun concept-describe-shared-prefix ()
+  "Echo the coverage values at which the shared prefix winner changes.
+Bind `concept-preferred-affix-coverage' to a listed value to select that
+particular prefix."
+  (interactive)
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (concept--describe-affix 'prefix))
+
+(defun concept-describe-shared-suffix ()
+  "Echo the coverage values at which the shared suffix winner changes.
+Bind `concept-preferred-affix-coverage' to a listed value to select that
+particular suffix."
+  (interactive)
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (concept--describe-affix 'suffix))
 
 (defun concept-replace-shared-suffix ()
   "Replace the shared hyphen suffix throughout the current relationship block.
