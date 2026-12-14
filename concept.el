@@ -1162,6 +1162,43 @@ network."
 
 (add-to-list 'auto-mode-alist '("\\.map\\'" . concept-mode))
 
+(defun concept--describe-affix (orientation)
+  "Echo the coverage values at which the ORIENTATION affix winner changes."
+  (let* ((entries (concept--include-entries))
+         (kind    (if (eq orientation 'prefix) "Prefix" "Suffix")))
+    (unless entries
+      (user-error "No `:include' relationship group in this block"))
+    (let ((transitions (concept--affix-transitions
+                        (concept--affix-candidates entries orientation))))
+      (unless transitions
+        (user-error "No shared %s candidates found" (downcase kind)))
+      (message "%s transitions at %s."
+               kind
+               (concept--join-english
+                (mapcar (lambda (tr)
+                          (format "%s (%s)"
+                                  (concept--format-coverage (car tr))
+                                  (cdr tr)))
+                        transitions))))))
+
+(defun concept-describe-shared-prefix ()
+  "Echo the coverage values at which the shared prefix winner changes.
+Bind `concept-preferred-affix-coverage' to a listed value to select that
+particular prefix."
+  (interactive)
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (concept--describe-affix 'prefix))
+
+(defun concept-describe-shared-suffix ()
+  "Echo the coverage values at which the shared suffix winner changes.
+Bind `concept-preferred-affix-coverage' to a listed value to select that
+particular suffix."
+  (interactive)
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (concept--describe-affix 'suffix))
+
 ;;;; Sorting Concept maps
 
 (defun concept--goto-first-heading ()
@@ -16823,18 +16860,14 @@ The focus line contributes a bare match when its name ends in SUFFIX; every
 
 (defun concept-replace-shared-suffix ()
   "Replace the shared hyphen suffix throughout the current relationship block.
-The suffix is chosen by majority vote over the focus concept and every concept
-in every `:include' group; lines not ending in it are skipped.  Type a new
-suffix to preview the replacement in place, then RET to accept or C-g to abort."
+The suffix is the longest candidate supported by at least
+`concept-preferred-affix-coverage' of the top candidate's names; lines not
+ending in it are skipped.  Type a new suffix to preview the replacement in
+place, then RET to accept or C-g to abort."
   (interactive)
   (unless (concept-in-relationship-block)
     (user-error "Not in a relationship block"))
-  (concept--retitle "suffix"
-                    #'concept--include-shared-suffix
-                    #'concept--include-sites
-                    #'concept--suffix-preview-overlay
-                    #'concept--suffix-preview-update
-                    #'concept--include-suffix-commit))
+  (concept--retitle 'suffix))
 
 (defun concept--vote-on (votes)
   "Return the winning string among VOTES, or nil when VOTES is empty.
@@ -16919,35 +16952,35 @@ Data lines keep their trailing hyphen, mirroring the suffix's leading hyphen."
         (set-marker (nth 0 r) nil)
         (set-marker (nth 1 r) nil)))))
 
-(defun concept--retitle (kind detector site-fn overlay-fn update-fn commit-fn)
-  "Read a new KIND from the minibuffer, previewing it, then commit it.
-DETECTOR, SITE-FN, OVERLAY-FN, UPDATE-FN and COMMIT-FN implement one
-orientation of the retitle operation."
+(defun concept--retitle (orientation)
+  "Read a new ORIENTATION affix, preview it, then commit it."
   (let* ((entries (concept--include-entries))
-         (old     (and entries (funcall detector entries)))
-         (sites   (and old (funcall site-fn entries old)))
+         (old     (and entries (concept--include-shared-affix entries orientation)))
+         (sites   (and old (concept--affix-sites entries old orientation)))
          (new     nil))
     (unless entries
       (user-error "No `:include' relationship group in this block"))
     (unless old
-      (user-error "No shared %s found across the `:include' groups" kind))
+      (user-error "No shared %s found across the `:include' groups" orientation))
     (unless sites
-      (user-error "No line carries the shared %s" kind))
-    (let ((overlays (mapcar (lambda (s) (funcall overlay-fn s old)) sites)))
+      (user-error "No line carries the shared %s" orientation))
+    (let ((overlays (mapcar (lambda (s)
+                              (concept--make-preview-overlay s old orientation))
+                            sites)))
       (unwind-protect
           (setq new (minibuffer-with-setup-hook
                         (lambda ()
                           (add-hook 'post-command-hook
                                     (lambda ()
-                                      (funcall update-fn overlays
-                                               (minibuffer-contents)))
+                                      (concept--update-preview-overlays
+                                       overlays (minibuffer-contents) orientation))
                                     nil t))
-                      (read-from-minibuffer (format "New %s: " kind) old)))
+                      (read-from-minibuffer (format "New %s: " orientation) old)))
         ;; Also runs on `C-g': the buffer is untouched during preview, so
         ;; dropping the overlays restores the original text exactly.
         (mapc #'delete-overlay overlays)))
     (when (and new (not (string-empty-p new)) (not (string= new old)))
-      (funcall commit-fn sites new))))
+      (concept--commit-sites sites new orientation))))
 
 (defun concept--focus-name ()
   "Return the focus concept's name."
@@ -16957,18 +16990,14 @@ orientation of the retitle operation."
 
 (defun concept-replace-shared-prefix ()
   "Replace the shared hyphen prefix throughout the current relationship block.
-The prefix is chosen by majority vote over the focus concept and every concept
-in every `:include' group; lines not starting with it are skipped.  Type a new
-prefix to preview the replacement in place, then RET to accept or C-g to abort."
+The prefix is the longest candidate supported by at least
+`concept-preferred-affix-coverage' of the top candidate's names; lines not
+starting with it are skipped.  Type a new prefix to preview the replacement in
+place, then RET to accept or C-g to abort."
   (interactive)
   (unless (concept-in-relationship-block)
     (user-error "Not in a relationship block"))
-  (concept--retitle "prefix"
-                    #'concept--include-shared-prefix
-                    #'concept--include-prefix-sites
-                    #'concept--prefix-preview-overlay
-                    #'concept--prefix-preview-update
-                    #'concept--include-prefix-commit))
+  (concept--retitle 'prefix))
 
 (defvar concept-minibuffer-history-picker-history nil)
 
