@@ -10596,6 +10596,567 @@ This is used for completion tasks such as yanking from ideas."
       (concept-goto-next-concept-block)
       (concept-copy-idea-at-point))))
 
+(defun concept--bare-integer-p (segment)
+  "Non-nil if SEGMENT is an unpadded decimal integer."
+  (string-match-p "\\`[1-9][0-9]*\\'" segment))
+
+(defun concept--number-token-p (segment)
+  "Non-nil if SEGMENT denotes a number in any supported notation."
+  (or (string-match-p "\\`[0-9]+\\(?:st\\|nd\\|rd\\|th\\)?\\'" segment)
+      (ignore-errors (concept-roman-to-number segment))
+      (ignore-errors (concept-english-to-number segment))
+      (ignore-errors (concept-ordinal-english-to-english segment))))
+
+(defun concept--single-letter-p (segment)
+  "Non-nil if SEGMENT is a single letter."
+  (string-match-p "\\`[[:alpha:]]\\'" segment))
+
+(defun concept--only-numeric-segment-p (prefixes position)
+  "Non-nil if the varying POSITION is the only numeric segment in PREFIXES."
+  (seq-every-p
+   (lambda (prefix)
+     (let ((parts (split-string prefix "-")))
+       (seq-every-p (lambda (i)
+                      (or (= i position)
+                          (not (concept--number-token-p (nth i parts)))))
+                    (number-sequence 0 (1- (length parts))))))
+   prefixes))
+
+(defun concept--varying-order-keys (varying)
+  "Return numeric sort keys for VARYING, or nil if not uniformly orderable."
+  (cond
+    ((seq-every-p (lambda (s) (ignore-errors (concept-roman-to-number s))) varying)
+     (mapcar #'concept-roman-to-number varying))
+    ((seq-every-p (lambda (s) (string-match-p "\\`[0-9]+\\'" s)) varying)
+     (mapcar #'string-to-number varying))
+    ((seq-every-p (lambda (s) (ignore-errors (concept-english-to-number s))) varying)
+     (mapcar #'concept-english-to-number varying))
+    ((seq-every-p #'concept--single-letter-p varying)
+     (mapcar #'aref varying))
+    (t nil)))
+
+(defun concept--intrinsic-class (segments)
+  "Classify intrinsic SEGMENTS by case, or `intrinsic-number' if digits appear."
+  (cond
+    ((seq-some (lambda (s) (string-match-p "[0-9]" s)) segments) 'intrinsic-number)
+    ((seq-every-p (lambda (s) (string-match-p "\\`[a-z]+\\'" s)) segments) 'intrinsic-lower)
+    ((seq-every-p (lambda (s) (string-match-p "\\`[A-Za-z]+\\'" s)) segments) 'intrinsic-upper)
+    (t 'intrinsic-other)))
+
+(defun concept--extrinsic-order-class (prefixes position)
+  "Return `extrinsic-sequence' if PREFIXES first appear in sorted order."
+  (let* ((varying (mapcar (lambda (p) (nth position (split-string p "-"))) prefixes))
+         (keys (concept--varying-order-keys varying)))
+    (if (and keys (equal keys (sort (copy-sequence keys) #'<)))
+        'extrinsic-sequence
+      'extrinsic-class)))
+
+(defun concept--classify-varying (prefixes position varying)
+  "Classify a group whose single varying POSITION holds VARYING segments."
+  (cond
+    ((seq-every-p #'concept--number-token-p varying)
+     (if (and (seq-every-p #'concept--bare-integer-p varying)
+              (concept--only-numeric-segment-p prefixes position))
+         'quantitative-extrinsic
+       (concept--extrinsic-order-class prefixes position)))
+    ((seq-every-p #'concept--single-letter-p varying)
+     (concept--extrinsic-order-class prefixes position))
+    (t (concept--intrinsic-class varying))))
+
+(defun concept--classify-group-uncached (prefixes)
+  "Return the class symbol of category group PREFIXES."
+  (let ((positions (concept--varying-positions prefixes))
+        (seglens (mapcar (lambda (p) (length (split-string p "-"))) prefixes)))
+    (cond
+      ((and (concept--unique-p seglens) (= (length positions) 1))
+       (concept--classify-varying
+        prefixes (car positions)
+        (mapcar (lambda (p) (nth (car positions) (split-string p "-"))) prefixes)))
+      ;; Multiple varying positions or ragged shapes: classify by the
+      ;; case of every segment that varies.
+      (t (concept--intrinsic-class
+          (apply #'append
+                 (mapcar (lambda (pos)
+                           (mapcar (lambda (p) (nth pos (split-string p "-"))) prefixes))
+                         positions)))))))
+
+(defvar concept--group-class-cache (make-hash-table :test 'equal)
+  "Cache of category-group class, keyed by order-independent prefix key.
+No invalidation needed: a key always maps to the same prefix set, so the
+class it implies never changes.")
+
+(defun concept--classify-group (prefixes)
+  "Return the class symbol of category group PREFIXES, with caching."
+  (let ((key (concept--category-group-key prefixes)))
+    (or (gethash key concept--group-class-cache)
+        (puthash key (concept--classify-group-uncached prefixes)
+                 concept--group-class-cache))))
+
+(defconst concept--class-labels
+  '((intrinsic-lower        . "1-intrinsic-lower")
+    (intrinsic-upper        . "2-intrinsic-upper")
+    (intrinsic-number       . "2-intrinsic-number")
+    (intrinsic-other        . "2-intrinsic-other")
+    (extrinsic-class        . "3-extrinsic-class")
+    (extrinsic-sequence     . "4-extrinsic-sequence")
+    (quantitative-extrinsic . "5-quantitative-extrinsic"))
+  "Digit-prefixed display labels for category classes.")
+
+(defconst concept--digit-classes
+  '((1 . (intrinsic-lower))
+    (2 . (intrinsic-upper intrinsic-number intrinsic-other))
+    (3 . (extrinsic-class))
+    (4 . (extrinsic-sequence))
+    (5 . (quantitative-extrinsic)))
+  "Prefix-arg digit to class set.")
+
+(defun concept--classes-for-arg (arg)
+  "Return the list of class symbols selected by numeric prefix ARG."
+  (let ((digits (and (integerp arg)
+                     (mapcar #'string-to-number
+                             (split-string (number-to-string arg) "" t)))))
+    (if (or (null digits)
+            (> (length digits) 3)
+            (seq-some (lambda (d) (or (< d 1) (> d 5))) digits))
+        (apply #'append (mapcar #'cdr concept--digit-classes))
+      (apply #'append
+             (mapcar (lambda (d) (cdr (assq d concept--digit-classes)))
+                     (delete-dups digits))))))
+
+(defun concept--unique-p (list)
+  (= (length list) (length (delete-dups (copy-sequence list)))))
+
+(defun concept-relationship-group-is-category-group ()
+ (and (concept-on-relationship-line)
+      (< 1 (concept-relationship-group-concept-count)) ; 2 or more categories
+      (let ((focus (concept-current-focus))
+            (concepts (concept-get-child-concepts)))
+       (and (seq-every-p
+             (lambda (concept)
+               (and (string-suffix-p focus concept)
+                    (string-match-p
+                     (format "^\\([a-z]+-\\|[A-Z]+-\\)+%s$" focus)
+                     concept)))
+             concepts)
+            (concept--unique-p concepts)))))
+
+(defun concept-category-group-prefixes ()
+  "If the current relationship group is a category group, return its prefixes.
+A prefix is the part of a child concept preceding the `-FOCUS' suffix."
+  (when (concept-relationship-group-is-category-group)
+    (let* ((focus  (concept-current-focus))
+           (suffix (concat "-" focus)))
+      (mapcar (lambda (concept)
+                (substring concept 0 (- (length concept) (length suffix))))
+              (concept-get-child-concepts)))))
+
+(defun concept--sorted-category-groups ()
+  "Shared interface: return (PREFIXES . COUNT) cells in deterministic order."
+  (mapcar (lambda (rec)
+            (cons (plist-get rec :prefixes)   ; NOT (car rec) — rec is a plist
+                  (plist-get rec :count)))
+          (concept--collect-category-groups)))
+
+(defun concept--include-line-position ()
+  "Position of the `:include' line in the current focus block, or nil."
+  (save-excursion
+    (when (re-search-backward "^~ " nil t)
+      (let ((block-end (save-excursion
+                         (forward-line 1)
+                         (if (re-search-forward "^~ " nil t)
+                             (match-beginning 0)
+                           (point-max)))))
+        (when (re-search-forward "^| :include\\_>" block-end t)
+          (match-beginning 0))))))
+
+(defun concept--category-group-key (prefixes)
+  "Order-independent key for PREFIXES, so reorderings map to one group."
+  (mapconcat #'identity (sort (copy-sequence prefixes) #'string<) "\0"))
+
+(defun concept--collect-category-groups ()
+  "Scan the buffer for category groups.
+Visits each focus block with `concept-goto-next-focus', hopping onto the
+block's `:include' line to test it (the predicate requires that position)."
+  (let ((ht (make-hash-table :test 'equal))
+        (counter 0)
+        (blocks 0))
+    (save-excursion
+      (concept--goto-first-heading)
+      (let ((last-point -1))
+        (while (and (concept-map-has-more-concept-blocks)
+                    (> (point) last-point))          ; belt-and-suspenders
+          (setq last-point (point)
+                blocks (1+ blocks))
+          (when (zerop (mod blocks 250))
+            (message "Scanning concept map... %d blocks" blocks))
+          (when-let* ((inc (concept--include-line-position)))
+            (save-excursion
+              (goto-char inc)
+              (when-let* ((prefixes (concept-category-group-prefixes)))
+                (let ((key (concept--category-group-key prefixes)))
+                  (if-let* ((rec (gethash key ht)))
+                      (plist-put rec :count (1+ (plist-get rec :count)))
+                    (puthash key (list :prefixes prefixes :count 1 :order counter) ht)
+                    (setq counter (1+ counter)))))))
+          (concept-goto-next-focus))))
+    (message "Scanned %d blocks; %d distinct category groups" blocks counter)
+    (let ((result nil))
+      (maphash (lambda (_key rec) (push rec result)) ht)
+      (sort result
+            (lambda (a b)
+              (let ((ca (plist-get a :count)) (cb (plist-get b :count))
+                    (la (length (plist-get a :prefixes)))
+                    (lb (length (plist-get b :prefixes))))
+                (cond ((/= ca cb) (> ca cb))
+                      ((/= la lb) (< la lb))
+                      (t (< (plist-get a :order) (plist-get b :order))))))))))
+
+(defun concept--category-debug-scan ()
+  "Temporary: dump what the collector sees at each block."
+  (interactive)
+  (let ((lines nil) (n 0) (cat 0) (last-point -1))
+    (save-excursion
+      (concept--goto-first-heading)
+      (while (and (concept-map-has-more-concept-blocks)
+                  (> (point) last-point))
+        (setq last-point (point) n (1+ n))
+        (let* ((heading (buffer-substring-no-properties
+                         (line-beginning-position) (line-end-position)))
+               (inc (ignore-errors (concept--include-line-position)))
+               (prefixes (when inc
+                           (save-excursion
+                             (goto-char inc)
+                             (ignore-errors (concept-category-group-prefixes))))))
+          (when prefixes (setq cat (1+ cat)))
+          (push (format "#%d pt=%d heading=%S inc=%S prefixes=%S"
+                        n last-point heading inc prefixes)
+                lines))
+        (concept-goto-next-focus)))
+    (with-current-buffer (get-buffer-create "*concept-scan-debug*")
+      (erase-buffer)
+      (insert (format "visited %d blocks; %d category groups\n\n" n cat))
+      (dolist (l (nreverse lines)) (insert l "\n"))
+      (goto-char (point-min)))
+    (pop-to-buffer "*concept-scan-debug*")))
+
+(defun concept--category-debug-probe ()
+  "Temporary: probe helper contracts at the first block."
+  (interactive)
+  (save-excursion
+    (concept--goto-first-heading)
+    (let ((p0 (point)))
+      (message "heading: pt=%d line=%S" p0
+               (buffer-substring-no-properties (line-beginning-position)
+                                               (line-end-position)))
+      (when (re-search-forward "^|" nil t)
+        (message "on |: pt=%d line=%S on-rel=%S cnt=%S kids=%S cat=%S"
+                 (point)
+                 (buffer-substring-no-properties (line-beginning-position)
+                                                 (line-end-position))
+                 (ignore-errors (concept-on-relationship-line))
+                 (ignore-errors (concept-relationship-group-concept-count))
+                 (ignore-errors (concept-get-child-concepts))
+                 (ignore-errors (concept-relationship-group-is-category-group))))
+      (goto-char p0)
+      (concept-next-focus)
+      (message "after next-focus: pt=%d (was %d) has-more=%S"
+               (point) p0
+               (ignore-errors (concept-map-has-more-concept-blocks))))))
+
+(defun concept--category-debug-collect ()
+  "Temporary: list collected category groups only, no classification."
+  (interactive)
+  (let ((n 0))
+    (dolist (cell (concept--sorted-category-groups))
+      (message "%3d  %s" (cdr cell) (mapconcat #'identity (car cell) " / "))
+      (setq n (1+ n)))
+    (message "%d distinct groups" n)))
+
+(defun concept--varying-positions (prefixes)
+  "Return segment positions at which PREFIXES differ."
+  (let* ((segs (mapcar (lambda (p) (split-string p "-")) prefixes))
+         (n (apply #'min (mapcar #'length segs)))
+         (positions nil))
+    (dotimes (i n)
+      (unless (concept--unique-p (mapcar (lambda (s) (nth i s)) segs))
+        (push i positions)))
+    (nreverse positions)))
+
+(defun concept--unique-p (list)
+  (= (length list) (length (delete-dups (copy-sequence list)))))
+
+(defun concept-relationship-group-is-category-group ()
+  "Non-nil if the current relationship group looks like a category group.
+That is: two or more distinct child concepts, each of the form
+PREFIX-FOCUS, where FOCUS is the current focus concept."
+  (and (concept-on-relationship-line)
+       (< 1 (concept-relationship-group-concept-count))
+       (let ((focus (concept-current-focus))
+             (concepts (concept-get-child-concepts)))
+         (and (seq-every-p
+               (lambda (concept)
+                 (and (string-suffix-p focus concept)
+                      (string-match-p
+                       (format "\\`\\(?:[a-z]+-\\|[A-Z]+-\\)+%s\\'"
+                               (regexp-quote focus))
+                       concept)))
+               concepts)
+              (concept--unique-p concepts)))))
+
+(defun concept-category-group-prefixes ()
+  "If the current relationship group is a category group, return its prefixes.
+A prefix is the part of a child concept preceding the `-FOCUS' suffix."
+  (when (concept-relationship-group-is-category-group)
+    (let* ((focus  (concept-current-focus))
+           (suffix (concat "-" focus)))
+      (mapcar (lambda (concept)
+                (substring concept 0 (- (length concept) (length suffix))))
+              (concept-get-child-concepts)))))
+
+(defun concept--category-group-key (prefixes)
+  "Order-independent key for PREFIXES, so reorderings map to one group."
+  (mapconcat #'identity (sort (copy-sequence prefixes) #'string<) "\0"))
+
+(defun concept--sorted-category-groups ()
+  "Shared interface: return (PREFIXES . COUNT) cells in deterministic order."
+  (mapcar (lambda (rec)
+            (cons (plist-get rec :prefixes) (plist-get rec :count)))
+          (concept--collect-category-groups)))
+
+(defun concept--category-annotation (prefixes count total)
+  "Annotation string for a category group, with a truncated percentage."
+  (format "  categories: (%s) statistics: (%d of %d giving %d%%)"
+          (mapconcat #'identity prefixes " / ")
+          count total
+          (if (zerop total) 0 (truncate (* 100.0 count) total))))
+
+(defun concept--include-insertion-point ()
+  "Return a marker at the end of the enclosing `:include' line."
+  (let ((focus-pos (save-excursion
+                     (when (re-search-backward "^~ " nil t) (point)))))
+    (unless focus-pos (user-error "Not inside a concept relationship block"))
+    (save-excursion
+      (goto-char focus-pos)
+      (let ((block-end (save-excursion
+                         (forward-line 1)
+                         (if (re-search-forward "^~ " nil t)
+                             (match-beginning 0)
+                           (point-max)))))
+        (unless (re-search-forward "^| :include\\_>" block-end t)
+          (user-error "No :include line in this block"))
+        (copy-marker (line-end-position))))))
+
+(defun concept--realize-category-lines (text)
+  "Return TEXT with each line prefixed by `| ', ready for insertion."
+  (mapconcat (lambda (line) (concat "| " line))
+             (split-string text "\n")
+             "\n"))
+
+(defun concept--placeholder-end (pos)
+  "If the line following POS is a bare `| ' relationship line, return a
+marker at its end; otherwise nil.  POS is at the end of the `:include' line."
+  (save-excursion
+    (goto-char pos)
+    (forward-line 1)
+    (when (looking-at "[ \t]*|[ \t]*$")
+      (copy-marker (line-end-position)))))
+
+(defun concept--apply-category-lines (insert-pos placeholder-end text)
+  "Insert TEXT (already `| '-prefixed) after INSERT-POS.
+Consume the placeholder line ending at PLACEHOLDER-END, if non-nil."
+  (goto-char insert-pos)
+  (if placeholder-end
+      (progn
+        (goto-char (1+ insert-pos))            ; start of the placeholder line
+        (delete-region (point) placeholder-end)
+        (insert text))
+    (insert "\n" text)))
+
+(defun concept-consult-yank-from-categories (&optional arg)
+  "Offer category-prefixed idea lines from prefixes found across the buffer.
+With no prefix argument, offer every category group.  With a numeric
+prefix argument (C-1, C-12, C-1314, ...), offer only the groups whose
+class is selected by the digits."
+  (interactive "P")
+  (unless (require 'consult nil t)
+    (user-error concept--consult-uninstalled-message))
+  (let* ((classes (concept--classes-for-arg arg))
+         (focus   (concept-current-focus))
+         (all     (concept--sorted-category-groups))
+         (total   (apply #'+ (mapcar #'cdr all)))
+         (groups  (seq-filter
+                   (lambda (cell)
+                     (memq (concept--classify-group (car cell)) classes))
+                   all)))
+    (unless focus  (user-error "Not inside a concept relationship block"))
+    (unless groups (user-error "No category groups match that selection"))
+    (let* ((completion-ignore-case t)
+           (info  (make-hash-table :test 'equal))
+           (insert-pos (concept--include-insertion-point))
+           (placeholder-end (concept--placeholder-end insert-pos))
+           (preview nil)
+           (candidates
+            (mapcar (lambda (cell)
+                      (let ((text (mapconcat (lambda (p) (concat p "-" focus))
+                                             (car cell) "\n")))
+                        (puthash text cell info)
+                        text))
+                    groups))
+           (string
+            (consult--read
+             candidates
+             :prompt "Category group: "
+             :require-match t
+             :sort nil
+             :group (lambda (cand &optional transform)
+                      (if transform
+                          cand
+                        (let* ((cell (gethash cand info))
+                               (class (concept--classify-group (car cell))))
+                          (or (cdr (assq class concept--class-labels))
+                              (symbol-name class)))))
+             :annotate (lambda (cand)
+                         (let ((cell (gethash cand info)))
+                           (concept--category-annotation
+                            (car cell) (cdr cell) total)))
+             :state (lambda (action cand)
+                      (when (overlayp preview)
+                        (delete-overlay preview)
+                        (setq preview nil))
+                      (when (and cand (eq action 'preview))
+                        (let ((buf (marker-buffer insert-pos)))
+                          (when (buffer-live-p buf)
+                            (with-current-buffer buf
+                              (let* ((start (marker-position insert-pos))
+                                     (end (if placeholder-end
+                                              (marker-position placeholder-end)
+                                            start))
+                                     (realized
+                                      (concat "\n"
+                                              (concept--realize-category-lines cand))))
+                                (setq preview (make-overlay start end))
+                                (if placeholder-end
+                                    (overlay-put preview 'display realized)
+                                  (overlay-put preview 'after-string realized))))))))))
+      (when string
+        (let ((buf (marker-buffer insert-pos)))
+          (when (buffer-live-p buf)
+            (with-current-buffer buf
+              (goto-char insert-pos)
+              (push-mark)
+              (concept--apply-category-lines
+               insert-pos placeholder-end
+               (concept--realize-category-lines string))
+              (setq this-command 'yank)))))))))
+
+(defvar concept--adjacent-last-search-spec nil
+  "Last spec string used by `concept-search-adjacent-lines'.")
+
+(defun concept--adjacent-line-matches-p (pattern)
+  "Return non-nil if current line contains literal PATTERN."
+  (let ((line (buffer-substring-no-properties
+               (line-beginning-position) (line-end-position))))
+    (string-match-p (regexp-quote pattern) line)))
+
+(defun concept--adjacent-constraint-satisfied-p (pattern neg)
+  "Return non-nil if PATTERN's constraint holds on current line.
+If NEG is non-nil, the pattern must NOT appear; else it must."
+  (if neg
+      (not (concept--adjacent-line-matches-p pattern))
+    (concept--adjacent-line-matches-p pattern)))
+
+(defun concept--adjacent-match-unordered (patterns negs indices)
+  "Backtrack matching remaining constraints (by INDICES) on consecutive lines."
+  (if (null indices)
+      t
+    (and (not (eobp))
+         (seq-some (lambda (i)
+                     (when (concept--adjacent-constraint-satisfied-p
+                            (nth i patterns) (nth i negs))
+                       (save-excursion
+                         (forward-line 1)
+                         (concept--adjacent-match-unordered
+                          patterns negs
+                          (seq-remove (lambda (j) (= j i)) indices)))))
+                   indices))))
+
+(defun concept--adjacent-match-p (patterns negs)
+  "Return non-nil if current line starts a block matching PATTERNS.
+Lines may match in any order; NEQS entries mark negations."
+  (concept--adjacent-match-unordered
+   patterns negs (number-sequence 0 (1- (length patterns)))))
+
+(defun concept--adjacent-search-start (patterns negs)
+  "Start position for an adjacent-lines search given point's context.
+If the current line begins a match, return the line after it;
+otherwise return `point-min'."
+  (save-excursion
+    (if (concept--adjacent-match-p patterns negs)
+        (progn (forward-line 1) (point))
+      (point-min))))
+
+(defun concept--adjacent-search (patterns negs)
+  "Search for consecutive lines matching PATTERNS (with negations NEQS).
+Returns a cons (START . END) of the matched block, or nil."
+  (unless (= (length patterns) (length negs))
+    (error "PATTERNS and NEGS must have the same length"))
+  (let ((start (concept--adjacent-search-start patterns negs)))
+    (unless (integer-or-marker-p start)
+      (error "Start position must be an integer or marker, got %S" start))
+    (goto-char start))
+  (let (found)
+    (while (and (not found) (not (eobp)))
+      (let ((block-start (point))
+            (matched (save-excursion
+                       (concept--adjacent-match-p patterns negs))))
+        (if matched
+            (setq found (cons block-start
+                              (save-excursion
+                                (goto-char block-start)
+                                (forward-line (length patterns))
+                                (point))))
+          (forward-line 1))))
+    found))
+
+(defun concept--adjacent-parse-spec (spec)
+  "Parse SPEC like \"foo;bar;@baz\" into (PATTERNS NEGS)."
+  (let (patterns negs)
+    (dolist (part (split-string spec ";" t))
+      (if (string-prefix-p "@" part)
+          (progn (push (substring part 1) patterns)
+                 (push t negs))
+        (push part patterns)
+        (push nil negs)))
+    (list (nreverse patterns) (nreverse negs))))
+
+(defun concept--adjacent-pulse (start end)
+  "Pulse the region between START and END."
+  (when (fboundp 'pulse-momentary-highlight-region)
+    (pulse-momentary-highlight-region start end)))
+
+;;;###autoload
+(defun concept-search-adjacent-lines (spec)
+  "Prompt for SPEC like \"foo;bar;@baz\" and search adjacent lines.
+SPEC defaults to the previous query.  Matching is always literal
+substring matching, and the lines may match in any order.  A
+leading `@' marks a negation, meaning that substring must NOT
+appear on its line.  The matched block is pulsed."
+  (interactive
+   (list (read-string "Search spec (semi-colon-separated, @ = negation): "
+                      (and concept--adjacent-last-search-spec
+                           (cons concept--adjacent-last-search-spec 0)))))
+  (setq concept--adjacent-last-search-spec spec)
+  (let* ((parsed (concept--adjacent-parse-spec spec))
+         (patterns (car parsed))
+         (negs (cadr parsed))
+         (block (concept--adjacent-search patterns negs)))
+    (if block
+        (let ((start (car block)) (end (cdr block)))
+          (goto-char start)
+          (concept--adjacent-pulse start end)
+          (message "Found at line %d" (line-number-at-pos start)))
+      (message "No match for %S" spec))))
+
 (defun concept-consult-yank-from-resources (string &optional arg)
   "Like `consult-yank-from-kill-ring', but uses a temporary kill-ring.
 It copies the current kill-ring, clears it, fills it with buffer
