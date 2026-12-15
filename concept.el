@@ -11204,8 +11204,14 @@ kill-ring."
 (defun concept-consult-yank-from-ideas (string &optional arg)
   "Like `consult-yank-from-kill-ring', but uses a temporary kill-ring.
 It copies the current kill-ring, clears it, fills it with buffer
-resource data, runs the yank logic, then restores the original
-kill-ring."
+relationship data, runs the yank logic, then restores the original
+kill-ring.
+
+See also `concept-consult-yank-from-resources', which does the same
+sort of thing with resource blocks, and `concept-consult-yank-from-categories'
+which does something similar, but by empirically scanning the buffer
+for patterns among the structure of certain kinds of relationship blocks
+which follow a specific pattern."
   (interactive (list nil current-prefix-arg))
   (unless (require 'consult nil t)
     (user-error concept--consult-uninstalled-message))
