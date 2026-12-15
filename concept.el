@@ -1425,6 +1425,16 @@ selected line then this will return nil.
           (dotimes (j (- n m 1))
             (concept-exchange-exposition-down)))))))
 
+(defun concept-on-exposition-line ()
+  (save-excursion
+    (beginning-of-line)
+    (or (looking-at-p "| +{[^}]*} *$")
+        (looking-at-p "| +‘[^‘]*’ *$")
+        (and (looking-at-p "|[ ]*\\[")
+             (progn (goto-char (line-end-position))
+                    (skip-chars-backward " ")
+                    (eq (char-before) ?\]))))))
+
 (defun concept-on-first-relationship-line ()
   "Test if the current position is on the first relationship line in the
  relationship block."
@@ -15134,58 +15144,51 @@ MEMO caches results, and VISITING detects dependency cycles."
         (overlay-put ov 'evaporate t)
         (push ov concept-bar-overlays)))))
 
-(defun concept-bars-refresh (&rest _)
-  "Refresh unicode overlays for the concept map.
+(defconst concept-bars--matcher
+  "^|[ ]+\\([[{‘]\\)\\|^\\([|~@]\\)\\|\\([]}’]\\)[ ]*$")
 
-This provides two forms of overlays: vertical bars on the left side of
-the buffer, and corner bars boxing in expository text."
-  (mapc #'delete-overlay concept-bar-overlays)
-  (setq concept-bar-overlays nil)
-  (save-excursion
-    (goto-char (point-min))
-    (while
-        (re-search-forward
-         "^|[ ]+\\([[{‘]\\)\\|^\\([|~@]\\)\\|\\([]}’]\\)[ ]*$"
-         ;; Case 1: beginning of expository data line
-         ;; Case 2: beginning of other kinds of data including signals for the beginnings of blocks
-         ;; Case 3: the end of an expository data block
-         nil t)
-      (when (derived-mode-p 'concept-mode)
+(defvar-local concept-bar-overlays nil
+  "Overlays installed by `concept-bars-refresh' in this buffer.")
+
+(defun concept-bars-refresh (&optional beg end _length)
+  "Refresh unicode overlays for the concept map.
+With BEG and END, refresh only the lines spanning that region."
+  (unless (derived-mode-p 'concept-mode)
+    (user-error "Not in a concept buffer"))
+  (let ((beg (or beg (point-min)))
+        (end (or end (point-max))))
+    (save-excursion
+      (goto-char beg) (forward-line -1) (setq beg (point))
+      (goto-char (min end (point-max))) (forward-line 1) (setq end (point))
+      ;; drop only overlays inside the region about to be rescanned
+      (let (kept)
+        (dolist (ov concept-bar-overlays)
+          (if (and (overlay-buffer ov)
+                   (or (< (overlay-start ov) beg)
+                       (>= (overlay-start ov) end)))
+              (push ov kept)
+            (delete-overlay ov)))
+        (setq concept-bar-overlays kept))
+      (goto-char beg)
+      (while (re-search-forward concept-bars--matcher end t)
         (let ((opening    (match-string-no-properties 1))
               (data-block (match-string-no-properties 2))
               (expo-end   (match-string-no-properties 3)))
-          (let ((source (or opening data-block expo-end)))
-            (unless source
-              (error "One of the search patterns should have matched!"))
-            (if opening
-                ;; First alternative matched:
-                ;; | {, | [, or | ‘
-                (progn
-                  ;; Overlay the leading |
-                  (concept-bar-add-overlay
-                   (match-beginning 0)
-                   (1+ (match-beginning 0))
-                   "|")
-                  ;; Overlay the opening symbol
-                  (concept-bar-add-overlay
-                   (match-beginning 1)
-                   (match-end 1)
-                   opening))
-              ;; Second or third alternative matched
-              (let ((group
-                     (if (match-beginning 2)
-                         2
-                       3)))
-                (unless (and (eq group 3)
-                             (not (or (eobp)
-                                      (concept-on-exposition-line)
-                                      (save-excursion
-                                        (backward-char)
-                                        (concept-on-exposition-line)))))
-                  (concept-bar-add-overlay
-                   (match-beginning group)
-                   (match-end group)
-                   source))))))))))
+          (cond
+           (opening
+            (concept-bar-add-overlay (match-beginning 0) (1+ (match-beginning 0)) "|")
+            (concept-bar-add-overlay (match-beginning 1) (match-end 1) opening))
+           (t
+            (let ((group (if data-block 2 3)))
+              (unless (and (eq group 3)
+                           (not (or (eobp)
+                                    (concept-on-exposition-line)
+                                    (save-excursion
+                                      (backward-char)
+                                      (concept-on-exposition-line)))))
+                (concept-bar-add-overlay
+                 (match-beginning group) (match-end group)
+                 (or data-block expo-end)))))))))))
 
 (define-minor-mode concept-bar-display-mode
   "Display ASCII diagram characters as Unicode box-drawing glyphs."
