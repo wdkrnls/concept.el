@@ -5511,20 +5511,20 @@ An attribute line ends with a colon."
            (start (string-match ":" line)))
       (substring line (1+ start)))))
 
-(defun concept-on-exposition-line ()
+(defun  concept-on-exposition-line ()
   "Test if the current line is an exposition line.
 An exposition line is a line in a resource block where expository text
 is added to give an illustrated example. Practically, it consists of a
 line that starts with open and closing squiggly brackets, usually. It
 can also start with square brackets, or maybe unicode quotes: ‘’."
-  (save-match-data
-    (let ((line (concept-current-line)))
-      (or
-       (string-match-p "^| +{[^}]*} *$" line)
-       (string-match-p "| +‘[^‘]*’ *$"  line)
-       (and
-        (string-match-p "^|[ ]*\\[" line)
-        (string-match-p "\\][ ]*$"  line))))))
+  (save-excursion
+    (beginning-of-line)
+    (or (looking-at-p "^| +{[^}]*} *$")
+        (looking-at-p "^| +‘[^‘]*’ *$")
+        (and (looking-at-p "^|[ ]*\\[")
+             (goto-char (line-end-position))
+             (skip-chars-backward " ")
+             (eq (char-before) ?\])))))
 
 (defun concept-insert-note-block ()
   "Insert a note block.
