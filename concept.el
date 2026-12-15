@@ -10955,7 +10955,7 @@ A prefix is the part of a child concept preceding the `-FOCUS' suffix."
 
 (defun concept--placeholder-end (pos)
   "If the line following POS is a bare `| ' relationship line, return a
-marker at its end; otherwise nil.  POS is at the end of the `:include' line."
+marker at its end; otherwise nil."
   (save-excursion
     (goto-char pos)
     (forward-line 1)
@@ -10964,14 +10964,32 @@ marker at its end; otherwise nil.  POS is at the end of the `:include' line."
 
 (defun concept--apply-category-lines (insert-pos placeholder-end text)
   "Insert TEXT (already `| '-prefixed) after INSERT-POS.
-Consume the placeholder line ending at PLACEHOLDER-END, if non-nil."
+If PLACEHOLDER-END is non-nil, consume the placeholder line instead."
   (goto-char insert-pos)
-  (if placeholder-end
-      (progn
-        (goto-char (1+ insert-pos))            ; start of the placeholder line
-        (delete-region (point) placeholder-end)
-        (insert text))
-    (insert "\n" text)))
+  (when placeholder-end
+    (delete-region insert-pos placeholder-end))
+  (insert "\n" text))
+
+(defun concept--category-preview (cand insert-pos placeholder-end)
+  "Show or clear the category preview at the insertion site.
+CAND nil clears any existing preview."
+  (let ((buf (marker-buffer insert-pos)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (dolist (ov (overlays-in (point-min) (point-max)))
+          (when (overlay-get ov 'concept-category-preview)
+            (delete-overlay ov)))
+        (when cand
+          (let* ((start (marker-position insert-pos))
+                 (end (if placeholder-end
+                          (marker-position placeholder-end)
+                        start))
+                 (ov (make-overlay start end))
+                 (text (concat "\n" (concept--realize-category-lines cand))))
+            (overlay-put ov 'concept-category-preview t)
+            (if placeholder-end
+                (overlay-put ov 'display text)
+              (overlay-put ov 'after-string text))))))))
 
 (defun concept-consult-yank-from-categories (&optional arg)
   "Offer category-prefixed idea lines from prefixes found across the buffer.
@@ -10995,7 +11013,6 @@ class is selected by the digits."
            (info  (make-hash-table :test 'equal))
            (insert-pos (concept--include-insertion-point))
            (placeholder-end (concept--placeholder-end insert-pos))
-           (preview nil)
            (candidates
             (mapcar (lambda (cell)
                       (let ((text (mapconcat (lambda (p) (concat p "-" focus))
@@ -11021,24 +11038,9 @@ class is selected by the digits."
                            (concept--category-annotation
                             (car cell) (cdr cell) total)))
              :state (lambda (action cand)
-                      (when (overlayp preview)
-                        (delete-overlay preview)
-                        (setq preview nil))
-                      (when (and cand (eq action 'preview))
-                        (let ((buf (marker-buffer insert-pos)))
-                          (when (buffer-live-p buf)
-                            (with-current-buffer buf
-                              (let* ((start (marker-position insert-pos))
-                                     (end (if placeholder-end
-                                              (marker-position placeholder-end)
-                                            start))
-                                     (realized
-                                      (concat "\n"
-                                              (concept--realize-category-lines cand))))
-                                (setq preview (make-overlay start end))
-                                (if placeholder-end
-                                    (overlay-put preview 'display realized)
-                                  (overlay-put preview 'after-string realized))))))))))
+                      (concept--category-preview
+                       (if (eq action 'preview) cand nil)
+                       insert-pos placeholder-end)))))
       (when string
         (let ((buf (marker-buffer insert-pos)))
           (when (buffer-live-p buf)
@@ -11048,7 +11050,7 @@ class is selected by the digits."
               (concept--apply-category-lines
                insert-pos placeholder-end
                (concept--realize-category-lines string))
-              (setq this-command 'yank)))))))))
+              (setq this-command 'yank))))))))
 
 (defvar concept--adjacent-last-search-spec nil
   "Last spec string used by `concept-search-adjacent-lines'.")
