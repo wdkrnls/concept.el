@@ -239,6 +239,7 @@
 (require 'mailcap)
 (require 'xml)
 (require 'eww)
+(require 'pulse)
 (require 'easymenu)
 (require 'ansi-color)
 (require 'url-parse)
