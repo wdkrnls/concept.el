@@ -1162,6 +1162,116 @@ network."
 
 (add-to-list 'auto-mode-alist '("\\.map\\'" . concept-mode))
 
+(defun concept-replace-shared-affix (&optional arg)
+  "Replace the shared prefix or suffix throughout the current relationship block.
+Replaces the shared suffix by default; with prefix ARG (\\[universal-argument])
+replaces the shared prefix instead."
+  (interactive "P")
+  (if arg
+      (concept-replace-shared-prefix)
+    (concept-replace-shared-suffix)))
+
+(defun concept--affix-words (affix)
+  "Return the number of hyphen-separated words in AFFIX."
+  (length (split-string affix "-" t)))
+
+(defun concept--pick-by-coverage (candidates coverage)
+  "Return the winning affix among CANDIDATES (AFFIX . COUNT).
+Only affixes carried by at least two concept names are considered.
+Eligible candidates reach COVERAGE of the maximum count; the longest wins,
+ties broken by higher count.  Return nil when nothing qualifies."
+  (let ((shared (concept--shared-candidates candidates)))
+    (when shared
+      (let* ((max-count (apply #'max (mapcar #'cdr shared)))
+             (threshold (ceiling (- (* coverage max-count) 1e-6)))
+             (eligible  (seq-filter (lambda (c) (>= (cdr c) threshold)) shared)))
+        (car (car (sort (copy-sequence eligible)
+                        (lambda (a b)
+                          (let ((wa (concept--affix-words (car a)))
+                                (wb (concept--affix-words (car b))))
+                            (cond ((/= wa wb) (> wa wb))
+                                  (t (> (cdr a) (cdr b)))))))))))))
+
+(defun concept--affix-transitions (candidates)
+  "Return ((COVERAGE . AFFIX) ...) descending, at points where the winner changes.
+Only affixes carried by at least two concept names are considered; nil if none."
+  (let ((shared (concept--shared-candidates candidates)))
+    (when shared
+      (let* ((max-count (apply #'max (mapcar #'cdr shared)))
+             (counts    (seq-sort #'> (delete-dups (mapcar #'cdr shared))))
+             (prev nil) result)
+        (dolist (c counts)
+          (let* ((coverage (/ c (float max-count)))
+                 (winner   (concept--pick-by-coverage shared coverage)))
+            (unless (equal winner prev)
+              (push (cons coverage winner) result)
+              (setq prev winner))))
+        (nreverse result)))))
+
+(defun concept--vote-table (votes)
+  "Return (AFFIX . COUNT) candidates from the list of strings VOTES."
+  (mapcar (lambda (g) (cons (car g) (length (cdr g))))
+          (seq-group-by #'identity votes)))
+
+(defun concept--affix-candidates (entries orientation)
+  "Return (AFFIX . COUNT) candidates for ORIENTATION among ENTRIES.
+ORIENTATION is `prefix' or `suffix'.  The focus concept votes with its
+whole name and with its hyphen-boundary affixes; each `:include' concept
+votes with its hyphen-boundary affixes only."
+  (let* ((focus    (concept--focus-name))
+         (splitter (if (eq orientation 'prefix)
+                       #'concept--entry-hyphen-prefixes
+                     #'concept--entry-hyphen-suffixes))
+         (votes    (append (list focus)
+                           (funcall splitter focus)
+                           (seq-mapcat splitter (mapcar #'car entries)))))
+    (concept--vote-table votes)))
+
+(defun concept--join-english (items)
+  "Join ITEMS into an English list, e.g. \"a, b, and c\"."
+  (cond ((null items) "")
+        ((null (cdr items)) (car items))
+        ((null (cddr items)) (format "%s and %s" (car items) (cadr items)))
+        (t (format "%s, and %s"
+                   (mapconcat #'identity (butlast items) ", ")
+                   (car (last items))))))
+
+(defun concept--format-coverage (coverage)
+  "Format COVERAGE with up to two decimals, trimming trailing zeros."
+  (let ((s (format "%.2f" coverage)))
+    (setq s (replace-regexp-in-string "0+\\'" "" s))
+    (if (string-suffix-p "." s) (concat s "0") s)))
+
+(defun concept-describe-shared-affix (&optional arg)
+  "Echo the coverage values at which the shared affix winner changes.
+Describes suffixes by default; with prefix ARG (\\[universal-argument])
+describes prefixes instead.  Bind `concept-preferred-affix-coverage' to
+a listed value to select that particular winner."
+  (interactive "P")
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (let* ((orientation (if arg 'prefix 'suffix))
+         (entries     (concept--include-entries))
+         (kind        (if (eq orientation 'prefix) "Prefix" "Suffix")))
+    (unless entries
+      (user-error "No `:include' relationship group in this block"))
+    (let ((transitions (concept--affix-transitions
+                        (concept--affix-candidates entries orientation))))
+      (unless transitions
+        (user-error "No shared %s candidates found" (downcase kind)))
+      (message "%s transitions at %s."
+               kind
+               (concept--join-english
+                (mapcar (lambda (tr)
+                          (format "%s (%s)"
+                                  (concept--format-coverage (car tr))
+                                  (cdr tr)))
+                        transitions))))))
+
+(defun concept--shared-candidates (candidates)
+  "Return CANDIDATES (AFFIX . COUNT) carried by at least two concept names."
+  (seq-filter (lambda (c) (>= (cdr c) 2)) candidates))
+
 ;;;; Sorting Concept maps
 
 (defun concept--goto-first-heading ()
@@ -16722,7 +16832,7 @@ uses majority vote to decide on the prefix/suffix."
 
 (defface concept-suffix-preview-face
   '((t :inherit highlight))
-  "Face for the pending replacement suffix shown while retitling.")
+  "Face for the pending affix replacement shown while retitling.")
 
 (defun concept--include-entries ()
   "Return (NAME START END) for each concept in every `:include' group of the block.
@@ -16952,6 +17062,104 @@ Data lines keep their trailing hyphen, mirroring the suffix's leading hyphen."
         (set-marker (nth 0 r) nil)
         (set-marker (nth 1 r) nil)))))
 
+(defcustom concept-preferred-affix-coverage 1.0
+  "Fraction of the top affix count a candidate must reach to be eligible.
+
+Applies to both `concept-replace-shared-prefix' and
+`concept-replace-shared-suffix'.  Count how many concept names in the
+`:include' groups carry each candidate affix, take the maximum count M,
+and keep only candidates whose count is at least
+ceiling(COVERAGE * M).  Among the survivors the longest affix wins, with
+ties broken by higher count.
+
+1.0 demands that every supporting name agree (longest common affix);
+smaller values admit progressively rarer, longer affixes.  Use
+`concept-describe-shared-affix' to list the coverage values at which the
+winner changes."
+  :type 'number
+  :group 'concept)
+
+(defun concept--include-shared-affix (entries orientation)
+  "Coverage-filtered shared affix for ENTRIES in ORIENTATION."
+  (concept--pick-by-coverage (concept--affix-candidates entries orientation)
+                             concept-preferred-affix-coverage))
+
+(defun concept--include-suffix-sites (entries suffix)
+  "Return (START END HYPHEN-P) suffix spans for SUFFIX across the block.
+The focus line contributes a bare match when its name ends in SUFFIX; every
+`:include' data line contributes only when it ends in `-SUFFIX'."
+  (let ((tail (concat "-" suffix))
+        sites)
+    (save-excursion
+      (concept-goto-current-focus)
+      (let ((name (concept-current-concept))
+            (end  (point)))
+        (when (string-suffix-p suffix name)
+          (push (list (- end (length suffix)) end nil) sites))))
+    (dolist (entry entries)
+      (when (string-suffix-p tail (nth 0 entry))
+        (push (list (- (nth 2 entry) (length tail)) (nth 2 entry) t) sites)))
+    sites))
+
+(defun concept--affix-sites (entries affix orientation)
+  "Return (START END HYPHEN-P) spans for AFFIX in ORIENTATION across the block."
+  (if (eq orientation 'prefix)
+      (concept--include-prefix-sites entries affix)
+    (concept--include-suffix-sites entries affix)))
+
+(defun concept--preview-string (hyphen-p text orientation)
+  "Return TEXT previewed as a replacement for HYPHEN-P in ORIENTATION.
+A HYPHEN-P site keeps its joining hyphen: leading for suffixes, trailing
+for prefixes."
+  (propertize (if (eq orientation 'prefix)
+                  (if hyphen-p (concat text "-") text)
+                (if hyphen-p (concat "-" text) text))
+              'face 'concept-suffix-preview-face))
+
+(defun concept--make-preview-overlay (site text orientation)
+  "Create a replacing preview overlay at SITE (START END HYPHEN-P).
+Show TEXT in ORIENTATION."
+  (let ((ov (make-overlay (nth 0 site) (nth 1 site))))
+    (overlay-put ov 'concept-hyphen (nth 2 site))
+    (overlay-put ov 'display (concept--preview-string (nth 2 site) text orientation))
+    ov))
+
+(defun concept--update-preview-overlays (overlays text orientation)
+  "Redisplay OVERLAYS to show TEXT in ORIENTATION."
+  (dolist (ov overlays)
+    (overlay-put ov 'display
+                 (concept--preview-string (overlay-get ov 'concept-hyphen)
+                                          text orientation))))
+
+(defun concept--affix-wrap (new orientation)
+  "Return NEW with its joining hyphen for ORIENTATION."
+  (if (eq orientation 'prefix) (concat new "-") (concat "-" new)))
+
+(defun concept--commit-sites (sites new orientation)
+  "Replace the spans in SITES with NEW in ORIENTATION, from the end back.
+Sites whose HYPHEN-P flag is set receive NEW with its joining hyphen."
+  (let ((repls (mapcar (lambda (site)
+                         (list (copy-marker (nth 0 site))
+                               (copy-marker (nth 1 site))
+                               (if (nth 2 site)
+                                   (concept--affix-wrap new orientation)
+                                 new)))
+                       sites)))
+    (unwind-protect
+        (dolist (r (sort repls (lambda (a b)
+                                 (> (marker-position (nth 0 a))
+                                    (marker-position (nth 1 a))))))
+          (let ((start (nth 0 r))
+                (end   (nth 1 r))
+                (text  (nth 2 r)))
+            (goto-char start)
+            (delete-region start end)
+            (goto-char start)
+            (insert text)))
+      (dolist (r repls)
+        (set-marker (nth 0 r) nil)
+        (set-marker (nth 1 r) nil)))))
+
 (defun concept--retitle (orientation)
   "Read a new ORIENTATION affix, preview it, then commit it."
   (let* ((entries (concept--include-entries))
@@ -16962,6 +17170,8 @@ Data lines keep their trailing hyphen, mirroring the suffix's leading hyphen."
       (user-error "No `:include' relationship group in this block"))
     (unless old
       (user-error "No shared %s found across the `:include' groups" orientation))
+    (when (< (length sites) 2)
+      (user-error "No shared %s spans more than one concept" orientation))
     (unless sites
       (user-error "No line carries the shared %s" orientation))
     (let ((overlays (mapcar (lambda (s)
