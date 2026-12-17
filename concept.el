@@ -8812,26 +8812,32 @@ With a prefix argument ARG, this does something else."
     (backward-char)))
 
 (defun concept-insert-dwim (&optional relationship)
-  "Do thing action which makes the most sense in the given concept editing situation.
-If on a focused concept, then insert an :include line. Otherwise insert a blank data line."
+  "Make the insertion which makes the most sense in the given situation.
+Without a prefix argument, insert a blank data line where appropriate.
+With a prefix argument, force the insertion of a relationship line,
+written as \":include\" unless RELATIONSHIP names another."
   (interactive "P")
-  (cond ((null relationship)
-         (setq relationship "include"))
-        ((eq relationship t)
-         (setq relationship "have"))
-        (t
-         (unless (and (stringp relationship) (not (string-blank-p relationship)))
-           (setq relationship
-                 (string-trim (read-string "Relationship: " "" t "include"))))))
-  (let ((line-move-visual nil))
+  (let ((line-move-visual nil)
+        (force (and relationship t))
+        (relationship (if (and (stringp relationship)
+                               (not (string-blank-p relationship)))
+                          (string-trim relationship)
+                        "include")))
     (cond ((concept-on-resource-line)
            (concept--deal-with-eob)
            (concept-insert-note-block))
+          ((concept-on-blank-exposition-line)
+           (beginning-of-line)
+           (re-search-forward "[^| ]" (line-end-position) t))
           ((concept-on-attribute-line)
            (end-of-line)
            (newline)
            (insert "| {}")
            (backward-char))
+          ((and force (concept-on-exposition-line))
+           (end-of-line)
+           (newline)
+           (insert "| "))
           ((and (concept-on-exposition-line)
                 (or (concept-on-last-line-in-block-p)
                     (save-excursion
@@ -8842,9 +8848,6 @@ If on a focused concept, then insert an :include line. Otherwise insert a blank 
            (newline)
            (insert "| {}")
            (backward-char))
-          ((concept-on-blank-exposition-line)
-           (beginning-of-line)
-           (re-search-forward "[^| ]" (line-end-position) t))
           ((and (concept-on-exposition-line)
                 (save-excursion
                   (ignore-errors
@@ -8854,6 +8857,24 @@ If on a focused concept, then insert an :include line. Otherwise insert a blank 
            (concept-add-new-data)
            (insert "{}")
            (backward-char))
+          ((concept-on-relationship-line)
+           (cond ((save-excursion (forward-line)
+                                  (concept-on-blank-line))
+                  (forward-line) (end-of-line))
+                 ((save-excursion
+                    (forward-line)
+                    (beginning-of-line)
+                    (or (looking-at-p "^[^|]")
+                        (concept-on-resource-line)
+                        (concept-on-focus-line)))
+                  (end-of-line)
+                  (newline)
+                  (insert "| "))
+                 (t
+                  (end-of-line)
+                  (if (save-excursion (forward-line) (concept-on-blank-line))
+                      (progn (forward-line) (end-of-line))
+                    (insert "\n| ")))))
           ((and (concept-on-focus-line)
                 (concept-on-blank-line))
            (if (concept-on-first-concept)
@@ -8864,14 +8885,7 @@ If on a focused concept, then insert an :include line. Otherwise insert a blank 
            (when (not (save-excursion
                         (forward-line)
                         (concept-on-relationship-line)))
-             (cond ((null relationship)
-                    (concept-insert-include-line))
-                   ((eq relationship t)
-                    (concept-insert-have-line))
-                   ((stringp relationship)
-                    (concept-insert-relationship-line relationship))
-                   (t
-                    (concept-insert-include-line)))
+             (concept-insert-relationship-line relationship)
              (newline)
              (insert "| "))
            (when (save-excursion
@@ -8881,16 +8895,17 @@ If on a focused concept, then insert an :include line. Otherwise insert a blank 
              (end-of-line)
              (concept-goto-next-relationship-boundary)
              (backward-char)))
-          ((and (concept-on-data-line)
-                (concept-on-concept-line)
-                (save-excursion
-                  (forward-line)
-                  (and (concept-on-data-line)
-                       (concept-on-concept-line))))
-           (when (not (concept-on-blank-line))
-               (end-of-line)
-               (newline)
-               (insert "| ")))
+          ((and (concept-on-data-concept-line)
+                (not (concept-on-blank-line))
+                (or force
+                    (save-excursion
+                      (forward-line)
+                      (concept-on-data-concept-line))))
+           (end-of-line)
+           (newline)
+           (if force
+               (insert "| :" relationship)
+             (insert "| ")))
           ((concept-on-data-line)
            (when (concept-on-last-line-p)
              (end-of-line)
