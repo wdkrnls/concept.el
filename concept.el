@@ -8921,14 +8921,22 @@ If on a focused concept, then insert an :include line. Otherwise insert a blank 
                      (not (concept-on-data-line)))
                (concept-add-new-data)))))))
 
+(defun concept--insert-have-or-name (arg)
+  (if arg
+      (concept-insert-new-relationship-group "name")
+    (concept-insert-new-relationship-group "have")))
+
 (defun concept-insert-have-dwim (arg)
   "Insert a `:have' relationship unless an ARG prefix is supplied.
 In that case, insert a `:name' relationship. See `concept-insert-dwim'
 to understand the rest of the functionality."
   (interactive "P")
-  (if arg
-      (concept-insert-dwim "name")
-    (concept-insert-dwim "have")))
+  (if (concept-on-data-concept-line)
+      (if (not (concept-on-last-line-in-block-p))
+          (concept--insert-have-or-name arg)
+        (concept-repeat-concept-as-focus)
+        (concept--insert-have-or-name arg))
+    (concept--insert-have-or-name arg)))
 
 (defun concept-find-all-concept-words ()
   "Find all unique words in the concept map."
@@ -15496,9 +15504,9 @@ completion candidates."
               (end-of-line)
               (concept-kill-data-dwim))))
 
-(defun concept-insert-new-relationship-group ()
+(defun concept-insert-new-relationship-group (name)
   "Insert a new relationship group."
-  (interactive)
+  (interactive "P")
   (cond ((or (concept-on-focus-line)
              (concept-on-data-concept-line))
          (when (concept-on-last-line-p)
@@ -15507,13 +15515,13 @@ completion candidates."
              (newline)
              (forward-line -1)))
          (concept-add-new-data)
-         (insert ":"))
+         (insert (if name (format ":%s" name) ":")))
         ((and (concept-on-relationship-line)
               (save-excursion
                 (forward-line)
                 (concept-on-data-concept-line)))
          (concept-goto-next-relationship-boundary)
-         (insert "| :\n")
+         (insert "| :" (if name (format "%s\n" name) "\n"))
          (forward-line -1)
          (end-of-line))))
 
