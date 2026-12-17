@@ -2520,13 +2520,19 @@ When you don't want to kill the whole concept map element, call
             (save-excursion
               (concept-goto-next-attribute-boundary)
               (point)))
-           (let ((resource-line-end (save-excursion
-                                      (concept-goto-last-resource)
-                                      (end-of-line)
-                                      (point))))
-             (or (re-search-backward concept-attribute-group-line-regexp resource-line-end t)
-                 (goto-char resource-line-end)))
-           (end-of-line))
+           (if arg
+               (progn
+                 (previous-line)
+                 (end-of-line)
+                 (when (concept-on-exposition-line)
+                   (backward-char)))
+             (let ((resource-line-end (save-excursion
+                                        (concept-goto-last-resource)
+                                        (end-of-line)
+                                        (point))))
+               (or (re-search-backward concept-attribute-group-line-regexp resource-line-end t)
+                   (goto-char resource-line-end)))
+             (end-of-line)))
           ((concept-on-exposition-line)
            (if arg
                (while (concept-on-exposition-line)
