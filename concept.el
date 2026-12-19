@@ -8953,6 +8953,18 @@ to understand the rest of the functionality."
         (concept--insert-have-or-name arg))
     (concept--insert-have-or-name arg)))
 
+(defun concept-insert-have-after-dwim (arg)
+  (interactive "P")
+  (if (and (concept-on-data-concept-line)
+           (not (concept-on-last-line-in-block-p)))
+      (let ((concept (concept-current-concept)))
+        (concept-goto-next-relationship-boundary)
+        (backward-char)
+        (concept-insert-new-focus-concept)
+        (insert concept)
+        (concept--insert-have-or-name arg))
+    (concept-insert-have-dwim arg)))
+
 (defun concept-find-all-concept-words ()
   "Find all unique words in the concept map."
   (let ((seen (make-hash-table :test #'equal))
@@ -17977,7 +17989,7 @@ place, then RET to accept or C-g to abort."
 (define-key concept-mode-map (kbd "C-c M-\\")      #'concept-bar-display-mode)
 (define-key concept-mode-map (kbd "C-c C-M-f")     #'concept-show-followable-mode)
 (define-key concept-mode-map (kbd "C-c M-t")       #'concept-enter-new-tempel-template)
-(define-key concept-mode-map (kbd "C-M-h")         #'concept-mark-block)
+(define-key concept-mode-map (kbd "C-M-h")         #'concept-insert-have-after-dwim)
 (define-key concept-mode-map (kbd "C-c m b")       #'concept-mark-block)
 (define-key concept-mode-map (kbd "C-c m i")       #'concept-mark-idea)
 (define-key concept-mode-map (kbd "C-c m g")       #'concept-mark-group)
