@@ -8817,12 +8817,17 @@ Without a prefix argument, insert a blank data line where appropriate.
 With a prefix argument, force the insertion of a relationship line,
 written as \":include\" unless RELATIONSHIP names another."
   (interactive "P")
-  (let ((line-move-visual nil)
-        (force (and relationship t))
-        (relationship (if (and (stringp relationship)
-                               (not (string-blank-p relationship)))
-                          (string-trim relationship)
-                        "include")))
+  (let* ((line-move-visual nil)
+         (force (and relationship t))
+         (relationship
+          (cond ((and (stringp relationship)
+                      (not (string-blank-p relationship)))
+                 (string-trim relationship))
+                (force
+                 (let ((s (string-trim
+                           (read-string "Relationship: " nil nil "include"))))
+                   (if (string-blank-p s) "include" s)))
+                (t "include"))))
     (cond ((concept-on-resource-line)
            (concept--deal-with-eob)
            (concept-insert-note-block))
