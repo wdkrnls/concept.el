@@ -15153,6 +15153,195 @@ MEMO caches results, and VISITING detects dependency cycles."
                      concept (cdr result) (car result))))
         (cdr result)))))
 
+(defvar concept-map-lcs-list-buffer-name "*Concept LCS*"
+  "Name of the buffer listing latest common subsumer candidates.")
+
+(defun concept-map--ensure-network-graph ()
+  "Return `concept-map-network-graph', building it if necessary."
+  (unless concept-map-network-graph
+    (concept-map-make-full-network-update))
+  concept-map-network-graph)
+
+(defun concept-map--reverse-graph (graph)
+  "Return a hash table mapping each child to the list of its parents."
+  (let ((reverse (make-hash-table :test #'equal)))
+    (maphash (lambda (parent children)
+               (dolist (child children)
+                 (push parent (gethash child reverse))))
+             graph)
+    reverse))
+
+(defun concept-map--ancestor-distances (node reverse-graph)
+  "Return hash table ANCESTOR -> (DISTANCE . PATH).
+Breadth-first search on REVERSE-GRAPH, so DISTANCE is a true shortest
+path length.  PATH is the node list from ANCESTOR down to NODE."
+  (let ((table (make-hash-table :test #'equal))
+        (queue (list node)))
+    (puthash node (cons 0 (list node)) table)
+    (while queue
+      (let* ((current (pop queue))
+             (entry (gethash current table))
+             (next (1+ (car entry)))
+             (path (cdr entry)))
+        (dolist (parent (gethash current reverse-graph))
+          (unless (gethash parent table)
+            (puthash parent (cons next (cons parent path)) table)
+            (setq queue (nconc queue (list parent)))))))
+    table))
+
+(defun concept-map--most-specific-candidates (candidates reverse-graph)
+  "Return the members of CANDIDATES that are not strict ancestors of another member."
+  (let ((tables (make-hash-table :test #'equal)))
+    (dolist (c candidates)
+      (puthash c (concept-map--ancestor-distances c reverse-graph) tables))
+    (let (result)
+      (dolist (c candidates)
+        (let ((is-ancestor nil))
+          (dolist (other candidates)
+            (when (and (not (equal c other))
+                       (gethash c (gethash other tables)))
+              (setq is-ancestor t)))
+          (unless is-ancestor
+            (push c result))))
+      result)))
+
+(defun concept-map--lcs-summary (concept table-a table-b)
+  "Return a one-line description of CONCEPT as a latest common subsumer."
+  (let ((da (car (gethash concept table-a)))
+        (db (car (gethash concept table-b))))
+    (format "%s (%d+%d=%d)" concept da db (+ da db))))
+
+(defun concept-map-lcs--numeric-sort (a b)
+  "Compare two numeric strings numerically."
+  (< (string-to-number a) (string-to-number b)))
+
+(define-derived-mode concept-map-lcs-list-mode tabulated-list-mode "Concept-LCS"
+  "Major mode for listing latest common subsumer candidates.
+Columns show each candidate, its shortest-path distance to each of the
+queried concepts, the total, and the two paths themselves."
+  (setq tabulated-list-format
+        (vector (list "Candidate" 24 t)
+                (list "To first" 9 #'concept-map-lcs--numeric-sort)
+                (list "To second" 10 #'concept-map-lcs--numeric-sort)
+                (list "Total" 6 #'concept-map-lcs--numeric-sort)
+                (list "Path to first" 40 nil)
+                (list "Path to second" 40 nil)))
+  (setq tabulated-list-padding 2)
+  (tabulated-list-init-header))
+
+(defun concept-map--lcs-make-entries (candidates table-a table-b)
+  "Build `tabulated-list-entries' rows for CANDIDATES."
+  (mapcar
+   (lambda (candidate)
+     (let* ((ea (gethash candidate table-a))
+            (eb (gethash candidate table-b)))
+       (list candidate
+             (vector candidate
+                     (number-to-string (car ea))
+                     (number-to-string (car eb))
+                     (number-to-string (+ (car ea) (car eb)))
+                     (mapconcat #'identity (cdr ea) " -> ")
+                     (mapconcat #'identity (cdr eb) " -> ")))))
+   candidates))
+
+(defun concept-map--lcs-display (candidates table-a table-b concept-a concept-b)
+  "Show CANDIDATES in `concept-map-lcs-list-buffer-name' and return it."
+  (let ((buffer (get-buffer-create concept-map-lcs-list-buffer-name)))
+    (with-current-buffer buffer
+      (concept-map-lcs-list-mode)
+      (setq mode-line-process (format " [%s -> %s]" concept-a concept-b))
+      (setq tabulated-list-entries
+            (concept-map--lcs-make-entries candidates table-a table-b))
+      (tabulated-list-print t))
+    (display-buffer buffer)
+    buffer))
+
+(defun concept-map--lcs-report (candidates reverse table-a table-b
+                                           concept-a concept-b force-list)
+  "Report latest common subsumers from CANDIDATES.
+
+Echoes a summary of the preferred (most-specific, then alphabetical)
+candidate and, when FORCE-LIST is non-nil or there is more than one
+candidate, displays `concept-map-lcs-list-buffer-name'.  Returns the
+preferred candidate, or nil when CANDIDATES is empty."
+  (if (null candidates)
+      (progn
+        (message "No common subsumer for %s and %s" concept-a concept-b)
+        nil)
+    (let* ((preferred
+            (sort (copy-sequence
+                   (concept-map--most-specific-candidates candidates reverse))
+                  #'string<))
+           (winner (car preferred))
+           (ordered
+            (sort (copy-sequence candidates)
+                  (lambda (x y)
+                    (let ((px (and (member x preferred) t))
+                          (py (and (member y preferred) t)))
+                      (cond ((and px (not py)) t)
+                            ((and py (not px)) nil)
+                            (t (string< x y))))))))
+      (if (or force-list (cdr candidates))
+          (let ((buffer (concept-map--lcs-display
+                         ordered table-a table-b concept-a concept-b)))
+            (message "Latest common subsumer: %s [%s -- see %s]"
+                     (concept-map--lcs-summary winner table-a table-b)
+                     (if (cdr candidates)
+                         (format "%d tied" (length candidates))
+                       "list forced")
+                     (buffer-name buffer)))
+        (message "Latest common subsumer: %s"
+                 (concept-map--lcs-summary winner table-a table-b)))
+      winner)))
+
+(defun concept-map-latest-common-subsumer (concept-a concept-b &optional force-list)
+  "Display the latest common subsumer of CONCEPT-A and CONCEPT-B.
+
+If either concept is an ancestor of the other, that concept is the
+answer.  Otherwise pick the common ancestor minimizing the sum of its
+shortest-path distances to CONCEPT-A and CONCEPT-B.  When several
+candidates tie, the most specific one (then alphabetically first) is
+echoed and all tied candidates are listed in
+`concept-map-lcs-list-buffer-name' with their distances and paths.
+
+With a prefix argument FORCE-LIST, always show the tabulated list
+buffer, even when there is just one candidate."
+  (interactive
+   (let ((concepts (concept-find-all-concepts)))
+     (list (completing-read "First concept: "  concepts nil t)
+           (completing-read "Second concept: " concepts nil t)
+           current-prefix-arg)))
+  (let* ((_ (concept-map--ensure-network-graph))
+         (reverse (concept-map--reverse-graph concept-map-network-graph))
+         (table-a (concept-map--ancestor-distances concept-a reverse))
+         (table-b (concept-map--ancestor-distances concept-b reverse)))
+    (cond
+     ((equal concept-a concept-b)
+      (concept-map--lcs-report (list concept-a) reverse table-a table-b
+                               concept-a concept-b force-list))
+     ((gethash concept-a table-b)
+      (concept-map--lcs-report (list concept-a) reverse table-a table-b
+                               concept-a concept-b force-list))
+     ((gethash concept-b table-a)
+      (concept-map--lcs-report (list concept-b) reverse table-a table-b
+                               concept-a concept-b force-list))
+     (t
+      (let (best-sum tied)
+        (maphash
+         (lambda (ancestor ea)
+           (let ((eb (gethash ancestor table-b)))
+             (when eb
+               (let ((sum (+ (car ea) (car eb))))
+                 (cond ((null best-sum)
+                        (setq best-sum sum tied (list ancestor)))
+                       ((< sum best-sum)
+                        (setq best-sum sum tied (list ancestor)))
+                       ((= sum best-sum)
+                        (push ancestor tied)))))))
+         table-a)
+        (concept-map--lcs-report tied reverse table-a table-b
+                                 concept-a concept-b force-list))))))
+
 (defvar-local concept-bar-overlays nil)
 
 (defface concept-box-glyph
