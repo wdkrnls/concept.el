@@ -18090,6 +18090,89 @@ place, then RET to accept or C-g to abort."
     (user-error "Not in a relationship block"))
   (concept--retitle 'prefix))
 
+(defun concept--pattern-sites (pattern buffer)
+  "Return (START END) spans of literal PATTERN in BUFFER's relationship block.
+An empty PATTERN yields no sites."
+  (unless (string-empty-p pattern)
+    (with-current-buffer buffer
+      (let ((block (concept-find-relationship-block-extent t)))
+        (save-excursion
+          (goto-char (car block))
+          (let (sites)
+            (while (search-forward pattern (cdr block) t)
+              (push (list (match-beginning 0) (match-end 0)) sites))
+            (nreverse sites)))))))
+
+(defun concept--preview-face-text (text)
+  "Return TEXT propertized with the shared preview face."
+  (propertize text 'face 'concept-suffix-preview-face))
+
+(defun concept--make-span-overlay (site text buffer)
+  "Overlay SITE (START END) in BUFFER, displaying TEXT in the preview face."
+  (let ((ov (make-overlay (nth 0 site) (nth 1 site) buffer)))
+    (overlay-put ov 'display (concept--preview-face-text text))
+    ov))
+
+(defun concept--clear-overlays (overlays)
+  "Delete every overlay in OVERLAYS."
+  (mapc #'delete-overlay overlays))
+
+(defun concept-replace-shared-substring ()
+  "Replace a substring throughout the current relationship block.
+Prompts for a pattern, highlighting every match in the block as you
+type, then prompts for a replacement previewed live over those matches.
+RET commits the replacement at every match; C-g aborts with the buffer
+left unchanged."
+  (interactive)
+  (unless (derived-mode-p 'concept-mode)
+    (user-error "This only works inside of concept map buffers!"))
+  (unless (concept-in-relationship-block)
+    (user-error "Not in a relationship block"))
+  (let* ((buffer   (current-buffer))
+         (sites    nil)
+         (overlays nil)
+         (pattern nil)
+         (replacement nil))
+    (unwind-protect
+        (progn
+          ;; Phase 1: pattern, all matches highlighted live.
+          (setq pattern
+                (minibuffer-with-setup-hook
+                    (lambda ()
+                      (add-hook 'post-command-hook
+                                (lambda ()
+                                  (let ((text (minibuffer-contents)))
+                                    (concept--clear-overlays overlays)
+                                    (setq sites    (concept--pattern-sites text buffer)
+                                          overlays (mapcar (lambda (s)
+                                                             (concept--make-span-overlay
+                                                              s text buffer))
+                                                           sites))))
+                                nil t))
+                  (read-from-minibuffer "Replace substring: ")))
+          (setq sites (concept--pattern-sites pattern buffer))
+          (unless sites
+            (user-error "No matches for %S in this block" pattern))
+          (concept--clear-overlays overlays)
+          (setq overlays (mapcar (lambda (s)
+                                   (concept--make-span-overlay s pattern buffer))
+                                 sites))
+          ;; Phase 2: replacement, previewed over the same matches.
+          (setq replacement
+                (minibuffer-with-setup-hook
+                    (lambda ()
+                      (add-hook 'post-command-hook
+                                (lambda ()
+                                  (let ((text (minibuffer-contents)))
+                                    (dolist (ov overlays)
+                                      (overlay-put ov 'display
+                                                   (concept--preview-face-text text)))))
+                                nil t))
+                  (read-from-minibuffer "Replacement: ")))
+          (when (and replacement (not (string= replacement pattern)))
+            (concept--commit-sites sites replacement 'suffix)))
+      (concept--clear-overlays overlays))))
+
 (defvar concept-minibuffer-history-picker-history nil)
 
 (defvar concept-minibuffer-history-sources
@@ -18169,6 +18252,7 @@ place, then RET to accept or C-g to abort."
 (define-key concept-mode-map (kbd "C-c M-i s")     #'concept-replace-shared-suffix)
 (define-key concept-mode-map (kbd "C-c M-i a")     #'concept-replace-shared-affix)
 (define-key concept-mode-map (kbd "C-c M-i p")     #'concept-replace-shared-prefix)
+(define-key concept-mode-map (kbd "C-c M-i %")     #'concept-replace-shared-substring)
 (define-key concept-mode-map (kbd "M-RET")         #'concept-add-new-data)
 (define-key concept-mode-map (kbd "<tab>")         #'concept-change-dwim)
 (define-key concept-mode-map (kbd "C-M-i")         #'concept-change-dwim)
