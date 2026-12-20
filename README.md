@@ -2007,6 +2007,41 @@ means:
 
 I'm going to keep thinking about this, but I feel like it's definitely on the right track.
 
+### WordNet pairs perfectly with concept maps
+
+The WordNet project is the original natural language processing platform. It started out in 1985 as a bespoke plain text management data system analyzed using Perl scripts and evolved into a small and well curated SQLite database. It is not the end-all or be-all of natural language processing. However, it appears strongly aligned with the needs of concept maps.
+
+I want to use WordNet with concept maps for a few purposes. Mainly, I hope that I can find a way to use it to solve the between-concept canonicalization problem: concept names should be computable: both automatically decomposable into their internal components, and automatically recomposable from those components into larger concepts. This requires a rigorous modeling system to convert them back and forth from concept names to hierarchical networks. This reifies a powerful dualism I have glimpsed while concept mapping: concept names and ideas should be interchangeable or atleast reusable. 
+
+Consider the concept below which describes FrameNet, a related lexical database:
+
+> ~ lexical-resources-that-hold-details-about-situations
+
+If there is a verb in a definition, that verb should be one of the relationship keywords used elsewhere in your concept map because that gives how that a rule can be found which can turn this concept into an idea:
+
+```
+~ lexical-resources-that-hold-details-about-situations
+| :include
+| frames
+~ frames
+| :hold
+| details-about-situations
+```
+
+At a more basic level, I'm hoping it can make identifying plural english nouns a highly reliable endeavor even if they don't end in s. I'm also hoping this will make it possible to reliably split concept names into their category, core, and definitional components. Concept names which cannot be so easily segmented might be candidates for renaming. A tool like flymake could help someone editing concept maps achieve that.
+
+Once I can compute on concept names, I want to measure how similar and related they are—both semantically and lexicographically. I've already got some basicx measures of similarity and relatedness, but I hope that once I teach it to understand concept names in terms of categories, core concepts, and definitions, I will be able to come up with better ones.
+
+The WordNet database is fairly small, but well curated by legions of graduate students over many decades. Having WordNet as a data source for operating on concept maps written in English will hopeful bring quite a lot of power to the fingertips of concept map editors.
+
+You can download the SQLite file holding WordNet on GitHub here:
+
+=> https://github.com/x-englishwordnet/sqlite
+
+### SQLite for lots of concept map data
+
+It makes sense to me that I should be saving a lot of data about concept maps into SQLite databases. A saved concept map network from the previous session would eliminate the long wait time when first opening a file.
+
 <!-- Local Variables: -->
 <!-- jinx-local-words: "Gemtext Gephi canonicalization comint cond dired elisp mailcap minibuffer notmuch tempel" -->
 <!-- End: -->
