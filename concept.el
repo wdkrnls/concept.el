@@ -8947,6 +8947,13 @@ written as \":include\" unless RELATIONSHIP names another."
                      (not (concept-on-data-line)))
                (concept-add-new-data)))))))
 
+(defun concept-insert-after-dwim (arg)
+  "Insert new data at the end of the current group."
+  (interactive "P")
+  (beginning-of-line)
+  (concept-goto-next-boundary-dwim)
+  (concept-insert-dwim arg))
+
 (defun concept--insert-have-or-name (arg)
   (if arg
       (concept-insert-new-relationship-group "name")
@@ -18266,6 +18273,7 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-M-.")         #'concept-insert-concept-dwim)
 (define-key concept-mode-map (kbd "C-.")           #'concept-insert-last-concept-as-new)
 (define-key concept-mode-map (kbd "M-i")           #'concept-insert-dwim)
+(define-key concept-mode-map (kbd "C-i")           #'concept-insert-after-dwim)
 (define-key concept-mode-map (kbd "M-h")           #'concept-insert-have-dwim)
 (define-key concept-mode-map (kbd "M-]")           #'concept-slurp-next-dwim)
 (define-key concept-mode-map (kbd "M-[")           #'concept-barf-next-dwim)
