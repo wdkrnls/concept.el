@@ -15083,21 +15083,9 @@ concept along with how much deeper it is than the starting CONCEPT."
      (list concept)))
   (if (not (hash-table-p concept-map-network-graph))
       (user-error "The network hash table has not be setup yet. Aborting!")
-    (let ((graph concept-map-network-graph)
-          (parents-of (make-hash-table :test 'equal))
+    (let ((parents-of (concept-map--parents-of concept-map-network-graph))
           (memo (make-hash-table :test 'equal))
           (visiting (make-hash-table :test 'equal)))
-      ;; Build the reverse mapping: child -> parents.
-      (maphash
-       (lambda (parent children)
-         ;; Ensure PARENT is represented, including leaf nodes.
-         (unless (gethash parent parents-of)
-           (puthash parent nil parents-of))
-         (dolist (child children)
-           (puthash child
-                    (cons parent (gethash child parents-of))
-                    parents-of)))
-       graph)
       ;; The helper returns (DISTANCE . ROOT).
       (let ((result
              (concept-map--find-root
@@ -15106,7 +15094,8 @@ concept along with how much deeper it is than the starting CONCEPT."
               memo
               visiting)))
         (when (called-interactively-p 'interactive)
-          (message "The root concept is `%s' which is %d levels deeper." (cdr result) (car result)))
+          (message "The root concept is `%s' which is %d levels deeper."
+                   (cdr result) (car result)))
         (cdr result)))))
 
 (defun concept-map--help-find-hyponym (node graph memo visiting)
@@ -15537,6 +15526,8 @@ distinct parent-to-child relationship edges inside that subgraph."
                       :right-align t)))
   (setq tabulated-list-sort-key (cons "Ideas" t))
   (setq-local revert-buffer-function #'concept-map--root-table-revert)
+  (define-key concept-map-root-table-mode-map
+    (kbd "RET") #'concept-map-root-table-jump-to-root)
   (tabulated-list-init-header))
 
 (defun concept-map--root-table-entries ()
@@ -15577,6 +15568,28 @@ distinct parent-to-child relationship edges inside that subgraph."
         (setq tabulated-list-entries #'concept-map--root-table-entries)
         (tabulated-list-print))
       (pop-to-buffer buf))))
+
+(defun concept-map-root-table-jump-to-root ()
+  "Jump to the first focus line of the root concept on this row."
+  (interactive)
+  (let ((root (tabulated-list-get-id))
+        (source (bound-and-true-p concept-map-concept-buffer)))
+    (unless (stringp root)
+      (user-error "No root concept on this row"))
+    (unless (buffer-live-p source)
+      (user-error "The source concept map buffer is gone"))
+    (let ((pos (with-current-buffer source
+                 (save-excursion
+                   (goto-char (point-min))
+                   (and (re-search-forward
+                         (concat "^~ +" (regexp-quote root) "[[:blank:]]*$")
+                         nil t)
+                        (copy-marker (match-beginning 0)))))))
+      (unless pos
+        (user-error "No focus line for `%s' in %s" root source))
+      (pop-to-buffer source)
+      (goto-char pos)
+      (beginning-of-line))))
 
 (defvar-local concept-bar-overlays nil)
 
