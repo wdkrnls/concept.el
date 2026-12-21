@@ -15422,6 +15422,162 @@ buffer, even when there is just one candidate."
            current-prefix-arg)))
   (concept-map-lcs (list concept-a concept-b) force-list))
 
+(defun concept-map--network-source-buffer ()
+  "Return the live buffer that owns the concept map network, or nil.
+Prefers the current buffer, then `concept-map-concept-buffer'."
+  (or (and (bound-and-true-p concept-map-network-graph)
+           (hash-table-p concept-map-network-graph)
+           (current-buffer))
+      (let ((buf (bound-and-true-p concept-map-concept-buffer)))
+        (and (buffer-live-p buf) buf))))
+
+(defun concept-map--parents-of (graph)
+  "Return a hash table mapping each node in GRAPH to its parents.
+Every node in GRAPH is a key, including leaves with no children."
+  (let ((parents-of (make-hash-table :test 'equal)))
+    (maphash
+     (lambda (parent children)
+       (unless (gethash parent parents-of)
+         (puthash parent nil parents-of))
+       (dolist (child children)
+         (puthash child (cons parent (gethash child parents-of)) parents-of)))
+     graph)
+    parents-of))
+
+(defun concept-map--focus-concepts ()
+  "Return the focus concepts of this buffer, in buffer order."
+  (let (foci)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "^~ +" nil t)
+        (let ((name (concept-current-concept)))
+          (when (and name (not (string-empty-p name)))
+            (push name foci)))))
+    (nreverse foci)))
+
+(defun concept-map--root-counts (foci parents-of)
+  "Return a hash table of root -> count of FOCI using PARENTS-OF."
+  (let ((memo (make-hash-table :test 'equal))
+        (visiting (make-hash-table :test 'equal))
+        (counts (make-hash-table :test 'equal)))
+    (dolist (focus foci)
+      (concept--increment-frequency
+       (cdr (concept-map--find-root focus parents-of memo visiting))
+       counts))
+    counts))
+
+(defun concept-map-root-concept-counts (&optional buffer)
+  "Return (ROOT . COUNT) pairs, most common first, for the map in BUFFER.
+BUFFER defaults to the buffer owning `concept-map-network-graph'.
+COUNT is the number of focus concepts resolving to ROOT; ties break
+alphabetically."
+  (let ((buf (or buffer (concept-map--network-source-buffer))))
+    (unless buf
+      (user-error "The network hash table has not been setup yet. Aborting!"))
+    (with-current-buffer buf
+      (unless (hash-table-p concept-map-network-graph)
+        (user-error "The network hash table has not been setup yet. Aborting!"))
+      (let ((counts (concept-map--root-counts
+                     (concept-map--focus-concepts)
+                     (concept-map--parents-of concept-map-network-graph)))
+            pairs)
+        (maphash (lambda (root count) (push (cons root count) pairs)) counts)
+        (sort pairs (lambda (a b)
+                      (or (> (cdr a) (cdr b))
+                          (and (= (cdr a) (cdr b))
+                               (string< (car a) (car b))))))))))
+
+(defun concept-map-most-common-root (&optional buffer)
+  "Return the root concept with the most focus concepts in BUFFER."
+  (caar (concept-map-root-concept-counts buffer)))
+
+(defun concept-map--unique-children (graph root)
+  "Return ROOT's distinct immediate children in GRAPH."
+  (delete-dups (copy-sequence (gethash root graph))))
+
+(defun concept-map--subgraph-stats (graph root)
+  "Return (DESCENDANTS . EDGES) for the subgraph reachable from ROOT.
+DESCENDANTS counts distinct nodes other than ROOT; EDGES counts
+distinct parent-to-child relationship edges inside that subgraph."
+  (let ((seen (make-hash-table :test 'equal))
+        (edges (make-hash-table :test 'equal))
+        (stack (list root)))
+    (puthash root t seen)
+    (while stack
+      (let ((node (pop stack)))
+        (dolist (child (gethash node graph))
+          (puthash (cons node child) t edges)
+          (unless (gethash child seen)
+            (puthash child t seen)
+            (push child stack)))))
+    (cons (1- (hash-table-count seen))
+          (hash-table-count edges))))
+
+(defun concept-map--column-number-lessp (column a b)
+  "Return non-nil if entry A sorts before B numerically in COLUMN."
+  (< (string-to-number (aref (cadr a) column))
+     (string-to-number (aref (cadr b) column))))
+
+(define-derived-mode concept-map-root-table-mode tabulated-list-mode
+  "Concept-Root-Table"
+  "Major mode for browsing root concepts by multiplicity."
+  (setq tabulated-list-format
+        (vector (list "Root" 40 t)
+                (list "Ideas" 8
+                      (apply-partially #'concept-map--column-number-lessp 1)
+                      :right-align t)
+                (list "Direct" 8
+                      (apply-partially #'concept-map--column-number-lessp 2)
+                      :right-align t)
+                (list "Descendants" 12
+                      (apply-partially #'concept-map--column-number-lessp 3)
+                      :right-align t)
+                (list "Relationships" 14
+                      (apply-partially #'concept-map--column-number-lessp 4)
+                      :right-align t)))
+  (setq tabulated-list-sort-key (cons "Ideas" t))
+  (setq-local revert-buffer-function #'concept-map--root-table-revert)
+  (tabulated-list-init-header))
+
+(defun concept-map--root-table-entries ()
+  "Return `tabulated-list-entries' for the root table buffer."
+  (let ((source (bound-and-true-p concept-map-concept-buffer)))
+    (when (buffer-live-p source)
+      (with-current-buffer source
+        (let ((graph concept-map-network-graph))
+          (when (hash-table-p graph)
+            (mapcar
+             (lambda (pair)
+               (let* ((root (car pair))
+                      (stats (concept-map--subgraph-stats graph root)))
+                 (list root
+                       (vector root
+                               (number-to-string (cdr pair))
+                               (number-to-string
+                                (length (concept-map--unique-children graph root)))
+                               (number-to-string (car stats))
+                               (number-to-string (cdr stats))))))
+             (concept-map-root-concept-counts source))))))))
+
+(defun concept-map--root-table-revert (&optional _ignore-auto _noconfirm)
+  "Recompute and print the rows of the root table buffer."
+  (interactive)
+  (tabulated-list-print t))
+
+(defun concept-map-show-root-concepts ()
+  "Display root concepts and their multiplicities in a table buffer."
+  (interactive)
+  (let ((source (concept-map--network-source-buffer)))
+    (unless source
+      (user-error "The network hash table has not been setup yet. Aborting!"))
+    (let ((buf (get-buffer-create "*concept roots*")))
+      (with-current-buffer buf
+        (concept-map-root-table-mode)
+        (setq-local concept-map-concept-buffer source)
+        (setq tabulated-list-entries #'concept-map--root-table-entries)
+        (tabulated-list-print))
+      (pop-to-buffer buf))))
+
 (defvar-local concept-bar-overlays nil)
 
 (defface concept-box-glyph
