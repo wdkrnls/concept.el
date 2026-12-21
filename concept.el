@@ -1279,6 +1279,82 @@ Columns are set up per query by `concept-map--lcs-display', so this mode
 only installs the display conventions."
   (setq tabulated-list-padding 2))
 
+(defun concept-map-root-table-drill-down ()
+  "Open a root table for the submap immediately below the concept on this row."
+  (interactive)
+  (let ((root (tabulated-list-get-id))
+        (source (bound-and-true-p concept-map-concept-buffer)))
+    (unless (stringp root)
+      (user-error "No concept on this row"))
+    (unless (buffer-live-p source)
+      (user-error "The source concept map buffer is gone"))
+    (let ((children (with-current-buffer source
+                      (when (hash-table-p concept-map-network-graph)
+                        (gethash root concept-map-network-graph)))))
+      (unless children
+        (user-error "`%s' has no concept submap below it" root)))
+    (concept-map-show-root-concepts source root)))
+
+(defun concept-map-kill-root-table-buffers (&optional no-confirm)
+  "Kill every buffer that is in `concept-map-root-table-mode'.
+With prefix argument NO-CONFIRM, kill them without asking."
+  (interactive "P")
+  (let* ((buffers (seq-filter
+                   (lambda (buf)
+                     (with-current-buffer buf
+                       (derived-mode-p 'concept-map-root-table-mode)))
+                   (buffer-list)))
+         (n (length buffers)))
+    (when (zerop n)
+      (user-error "No root table buffers to kill"))
+    (when (and (not no-confirm)
+               (> n 1)
+               (not (yes-or-no-p
+                     (format "Kill %d root table buffers? " n))))
+      (user-error "Aborted"))
+    (dolist (buf buffers)
+      (ignore-errors (kill-buffer buf)))
+    (message "Killed %d root table buffer%s" n (if (= n 1) "" "s"))))
+
+(define-derived-mode concept-map-root-table-mode tabulated-list-mode
+  "Concept-Root-Table"
+  "Major mode for browsing root concepts by multiplicity.
+
+\\<concept-map-root-table-mode-map>
+\\[concept-map-root-table-jump-to-root] jumps to the focus line of the
+concept on this row.  \\[concept-map-root-table-drill-down] opens a
+table of the roots of the submap immediately below it."
+  (setq tabulated-list-format
+        (vector (list "Root" 40 t)
+                (list "Ideas" 8
+                      (apply-partially #'concept-map--column-number-lessp 1)
+                      :right-align t)
+                (list "Direct" 8
+                      (apply-partially #'concept-map--column-number-lessp 2)
+                      :right-align t)
+                (list "Descendants" 12
+                      (apply-partially #'concept-map--column-number-lessp 3)
+                      :right-align t)
+                (list "Relationships" 14
+                      (apply-partially #'concept-map--column-number-lessp 4)
+                      :right-align t)))
+  (setq tabulated-list-sort-key (cons "Ideas" t))
+  (setq-local revert-buffer-function #'concept-map--root-table-revert)
+  (tabulated-list-init-header)
+  (define-key concept-map-root-table-mode-map
+              (kbd "f") #'concept-map-root-table-jump-to-root)
+  (define-key concept-map-root-table-mode-map
+              (kbd "SPC") #'concept-map-root-table-jump-to-root)
+  (define-key concept-map-root-table-mode-map
+            (kbd "Q") #'concept-map-kill-root-table-buffers)
+  (define-key concept-map-root-table-mode-map
+    (kbd "RET") #'concept-map-root-table-drill-down))
+
+(declare-function concept-map-show-root-concepts "concept" (&optional source scope))
+
+(defvar-local concept-map-root-table-scope nil
+  "When non-nil, the concept whose submap this table shows.")
+
 ;;;; Sorting Concept maps
 
 (defun concept--goto-first-heading ()
@@ -15413,8 +15489,9 @@ buffer, even when there is just one candidate."
 
 (defun concept-map--network-source-buffer ()
   "Return the live buffer that owns the concept map network, or nil.
-Prefers the current buffer, then `concept-map-concept-buffer'."
-  (or (and (bound-and-true-p concept-map-network-graph)
+Prefers the current buffer when it is a `concept-mode' buffer, then
+`concept-map-concept-buffer'."
+  (or (and (derived-mode-p 'concept-mode)
            (hash-table-p concept-map-network-graph)
            (current-buffer))
       (let ((buf (bound-and-true-p concept-map-concept-buffer)))
@@ -15444,9 +15521,10 @@ Every node in GRAPH is a key, including leaves with no children."
             (push name foci)))))
     (nreverse foci)))
 
-(defun concept-map--root-counts (foci parents-of)
-  "Return a hash table of root -> count of FOCI using PARENTS-OF."
-  (let ((memo (make-hash-table :test 'equal))
+(defun concept-map--root-counts (foci graph)
+  "Return a hash table of root -> count for FOCI resolved within GRAPH."
+  (let ((parents-of (concept-map--parents-of graph))
+        (memo (make-hash-table :test 'equal))
         (visiting (make-hash-table :test 'equal))
         (counts (make-hash-table :test 'equal)))
     (dolist (focus foci)
@@ -15455,29 +15533,67 @@ Every node in GRAPH is a key, including leaves with no children."
        counts))
     counts))
 
-(defun concept-map-root-concept-counts (&optional buffer)
-  "Return (ROOT . COUNT) pairs, most common first, for the map in BUFFER.
+(defun concept-map--node-in-graph-p (graph node)
+  "Return non-nil if NODE is a key of GRAPH, including a nil-valued leaf."
+  (not (eq (gethash node graph 'concept-map--absent) 'concept-map--absent)))
+
+(defun concept-map--sorted-counts (counts)
+  "Return (ROOT . COUNT) pairs from COUNTS, most common first.
+Ties break alphabetically by root."
+  (let (pairs)
+    (maphash (lambda (root count) (push (cons root count) pairs)) counts)
+    (sort pairs (lambda (a b)
+                  (or (> (cdr a) (cdr b))
+                      (and (= (cdr a) (cdr b))
+                           (string< (car a) (car b))))))))
+
+(defun concept-map--subgraph-below (graph scope)
+  "Return the subgraph of GRAPH reachable from SCOPE, excluding SCOPE.
+The same shape as GRAPH; its roots are the nodes immediately below SCOPE."
+  (let ((nodes (make-hash-table :test 'equal))
+        (stack (copy-sequence (gethash scope graph))))
+    (while stack
+      (let ((node (pop stack)))
+        (unless (gethash node nodes)
+          (puthash node t nodes)
+          (dolist (child (gethash node graph))
+            (push child stack)))))
+    (let ((sub (make-hash-table :test 'equal)))
+      (maphash (lambda (node _)
+                 (puthash node
+                          (seq-filter (lambda (c) (gethash c nodes))
+                                      (gethash node graph))
+                          sub))
+               nodes)
+      sub)))
+
+(defun concept-map-root-concept-counts (&optional buffer scope)
+  "Return (ROOT . COUNT) pairs, most common first, for BUFFER.
 BUFFER defaults to the buffer owning `concept-map-network-graph'.
-COUNT is the number of focus concepts resolving to ROOT; ties break
-alphabetically."
+COUNT is the number of focus concepts resolving to ROOT.
+With SCOPE, return the roots of the submap immediately below SCOPE
+and the focus concepts in that submap that resolve to each of them."
   (let ((buf (or buffer (concept-map--network-source-buffer))))
     (unless buf
       (user-error "The network hash table has not been setup yet. Aborting!"))
     (with-current-buffer buf
       (unless (hash-table-p concept-map-network-graph)
         (user-error "The network hash table has not been setup yet. Aborting!"))
-      (let ((counts (concept-map--root-counts
-                     (concept-map--focus-concepts)
-                     (concept-map--parents-of concept-map-network-graph)))
-            pairs)
-        (maphash (lambda (root count) (push (cons root count) pairs)) counts)
-        (sort pairs (lambda (a b)
-                      (or (> (cdr a) (cdr b))
-                          (and (= (cdr a) (cdr b))
-                               (string< (car a) (car b))))))))))
+      (if (null scope)
+          (concept-map--sorted-counts
+           (concept-map--root-counts (concept-map--focus-concepts)
+                                     concept-map-network-graph))
+        (let* ((sub (concept-map--subgraph-below
+                     concept-map-network-graph scope))
+               (foci (seq-filter (lambda (focus)
+                                   (concept-map--node-in-graph-p sub focus))
+                                 (concept-map--focus-concepts))))
+          (concept-map--sorted-counts (concept-map--root-counts foci sub)))))))
 
 (defun concept-map-most-common-root (&optional buffer)
-  "Return the root concept with the most focus concepts in BUFFER."
+  "Return the root concept with the most focus concepts in BUFFER.
+Costs a full walk of every focus concept: a single winner cannot in
+general be found without tallying the rest."
   (caar (concept-map-root-concept-counts buffer)))
 
 (defun concept-map--unique-children (graph root)
@@ -15526,34 +15642,46 @@ distinct parent-to-child relationship edges inside that subgraph."
                                 (length (concept-map--unique-children graph root)))
                                (number-to-string (car stats))
                                (number-to-string (cdr stats))))))
-             (concept-map-root-concept-counts source))))))))
+             (concept-map-root-concept-counts source scope))))))))
 
 (defun concept-map--root-table-revert (&optional _ignore-auto _noconfirm)
   "Recompute and print the rows of the root table buffer."
   (interactive)
   (tabulated-list-print t))
 
-(defun concept-map-show-root-concepts ()
-  "Display root concepts and their multiplicities in a table buffer."
+(defun concept-map-show-root-concepts (&optional source scope)
+  "Display root concepts and their multiplicities in a table buffer.
+With SOURCE, use that buffer's concept map.  With SCOPE, show the roots
+of the submap immediately below SCOPE instead of the whole map."
   (interactive)
-  (let ((source (concept-map--network-source-buffer)))
+  (let ((source (or source (concept-map--network-source-buffer))))
     (unless source
       (user-error "The network hash table has not been setup yet. Aborting!"))
-    (let ((buf (get-buffer-create "*concept roots*")))
+    (let ((buf (get-buffer-create
+                (if scope
+                    (format "*concept roots of %s*" scope)
+                  "*concept roots*"))))
       (with-current-buffer buf
         (concept-map-root-table-mode)
         (setq-local concept-map-concept-buffer source)
+        (setq-local concept-map-root-table-scope scope)
+        ;; Do NOT touch `header-line-format': `tabulated-list-init-header'
+        ;; owns it, and that is where the column headings live.
+        (setq-local mode-line-process
+                    (if scope
+                        (format " below %s" (propertize scope 'face 'bold))
+                      " whole map"))
         (setq tabulated-list-entries #'concept-map--root-table-entries)
         (tabulated-list-print))
       (pop-to-buffer buf))))
 
 (defun concept-map-root-table-jump-to-root ()
-  "Jump to the first focus line of the root concept on this row."
+  "Jump to the first focus line of the concept on this row."
   (interactive)
   (let ((root (tabulated-list-get-id))
         (source (bound-and-true-p concept-map-concept-buffer)))
     (unless (stringp root)
-      (user-error "No root concept on this row"))
+      (user-error "No concept on this row"))
     (unless (buffer-live-p source)
       (user-error "The source concept map buffer is gone"))
     (let ((pos (with-current-buffer source
@@ -18468,6 +18596,8 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-c C-= c")     #'concept-set-last-size-comparison-behavior)
 (define-key concept-mode-map (kbd "C-c M-p f")     #'concept-cleanup-map)
 (define-key concept-mode-map (kbd "C-c M-p p")     #'concept-map-check-parse)
+(define-key concept-mode-map (kbd "C-c M-p /")     #'concept-map-show-root-concepts)
+(define-key concept-mode-map (kbd "C-c M-p r")     #'concept-map-show-root-concepts)
 (define-key concept-mode-map (kbd "C-c M-p x")     #'concept-map-export-to-table)
 (define-key concept-mode-map (kbd "C-c M-p d")     #'concept-map-diff-snapshot-and-source)
 (define-key concept-mode-map (kbd "C-c M-p e")     #'concept-recent-edits)
