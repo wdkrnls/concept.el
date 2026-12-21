@@ -15507,32 +15507,10 @@ distinct parent-to-child relationship edges inside that subgraph."
   (< (string-to-number (aref (cadr a) column))
      (string-to-number (aref (cadr b) column))))
 
-(define-derived-mode concept-map-root-table-mode tabulated-list-mode
-  "Concept-Root-Table"
-  "Major mode for browsing root concepts by multiplicity."
-  (setq tabulated-list-format
-        (vector (list "Root" 40 t)
-                (list "Ideas" 8
-                      (apply-partially #'concept-map--column-number-lessp 1)
-                      :right-align t)
-                (list "Direct" 8
-                      (apply-partially #'concept-map--column-number-lessp 2)
-                      :right-align t)
-                (list "Descendants" 12
-                      (apply-partially #'concept-map--column-number-lessp 3)
-                      :right-align t)
-                (list "Relationships" 14
-                      (apply-partially #'concept-map--column-number-lessp 4)
-                      :right-align t)))
-  (setq tabulated-list-sort-key (cons "Ideas" t))
-  (setq-local revert-buffer-function #'concept-map--root-table-revert)
-  (define-key concept-map-root-table-mode-map
-    (kbd "RET") #'concept-map-root-table-jump-to-root)
-  (tabulated-list-init-header))
-
 (defun concept-map--root-table-entries ()
   "Return `tabulated-list-entries' for the root table buffer."
-  (let ((source (bound-and-true-p concept-map-concept-buffer)))
+  (let ((source (bound-and-true-p concept-map-concept-buffer))
+        (scope (bound-and-true-p concept-map-root-table-scope)))
     (when (buffer-live-p source)
       (with-current-buffer source
         (let ((graph concept-map-network-graph))
