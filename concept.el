@@ -7688,8 +7688,6 @@ See also `concept-current-delimiter'."
 
 (defun concept-show-followable-refresh-overlays ()
   "Underline followable delimited regions visible in the selected window."
-  ;; TODO: This seems to be causing a big slowdown when moving from the bottom
-  ;;       of the buffer to the top of the buffer.
   (interactive)
   (let* ((window (selected-window))
          (buffer (window-buffer window))
@@ -7700,7 +7698,7 @@ See also `concept-current-delimiter'."
       (save-excursion
         (goto-char beg)
         (when (not (concept-on-exposition-line))
-          (concept-goto-next-exposition))
+          (concept-goto-next-exposition end))
         (when (< (point) end)
           (beginning-of-line)
           (while (< (point) end)
@@ -7718,16 +7716,15 @@ See also `concept-current-delimiter'."
                      (overlay-put overlay 'mouse-face 'highlight)))
                   (overlay-put overlay 'evaporate t)
                   (push overlay concept-show-followable-overlays))))
-            (concept-goto-next-exposition)))))))
+            (concept-goto-next-exposition end)))))))
 
 (defvar-local concept-show-followable-last-visible-range nil)
 
+(defvar-local concept-show-followable-refresh-in-progress nil)
+
 (defun concept-show-followable-refresh-overlays-if-needed (&rest _args)
-  (let* ((window (selected-window))
-         (range (cons (window-start window)
-                      (window-end window t))))
-    (unless (equal range concept-show-followable-last-visible-range)
-      (setq concept-show-followable-last-visible-range range)
+  (unless concept-show-followable-refresh-in-progress
+    (let ((concept-show-followable-refresh-in-progress t))
       (concept-show-followable-refresh-overlays))))
 
 (define-minor-mode concept-show-followable-mode
