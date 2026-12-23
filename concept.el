@@ -7128,16 +7128,17 @@ This is intended to enter multiple data concepts at the same time."
         (end-of-line)
         t))))
 
-(defun concept-goto-next-exposition ()
-  "Navigate forward until the next resource line"
+(defun concept-goto-next-exposition (&optional bound)
+  "Navigate forward until the next resource line, before BOUND."
   (interactive)
   (end-of-line)
-  (if (concept-map-has-more-exposition-lines)
-      (progn
-        (re-search-forward "^| [[{‘]")
-        (end-of-line)
-        (backward-char))
-    (goto-char (point-max))))
+  (let ((next (concept-map-has-more-exposition-lines bound)))
+    (if next
+        (progn
+          (goto-char next)
+          (end-of-line)
+          (backward-char))
+      (goto-char (point-max)))))
 
 (defun concept-goto-next-thing (arg)
   "Navigate forward until the next thing like the current thing."
@@ -12678,11 +12679,11 @@ modifying `mailcap-user-mime-data'."
     (end-of-line)
     (re-search-forward concept-object-line-regexp nil t)))
 
-(defun concept-map-has-more-exposition-lines ()
+(defun concept-map-has-more-exposition-lines (&optional bound)
   "Test whether the buffer has more exposition lines in it."
   (save-excursion
     (end-of-line)
-    (re-search-forward "^| +[[{‘]" nil t)))
+    (re-search-forward "^| +[[{‘]" bound t)))
 
 (defun concept-map-has-more-data-concepts-or-exposition-lines ()
   "Check whether there are more lines to consume."
