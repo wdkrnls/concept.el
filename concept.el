@@ -16962,6 +16962,284 @@ Unlike `concept-copy-data-dwim', this doesn't put any data on the `kill-ring'."
                  (string-trim (buffer-substring-no-properties beg end))
                  60 nil nil " ... (truncated)"))))))
 
+(defgroup concept-noncontiguous nil
+  "Additive, noncontiguous region marking."
+  :group 'concept)
+
+(defcustom concept-noncontiguous--ignored-commands '(exchange-point-and-mark)
+  "Commands whose regions are never absorbed automatically."
+  :type '(repeat symbol))
+
+(defface concept-noncontiguous--face
+  '((t :inherit secondary-selection))
+  "Face for accumulated ranges.")
+
+(defvar-local concept-noncontiguous--ranges nil
+  "Sorted list of (BEG . END) intervals currently accumulated.")
+(defvar-local concept-noncontiguous--overlays nil
+  "Overlays displaying `concept-noncontiguous--ranges'.")
+(defvar-local concept-noncontiguous--pending nil
+  "Non-nil if the current command activated the mark.")
+(defvar-local concept-noncontiguous--prior-region nil
+  "Region active before the current command, if any.")
+(defvar-local concept-noncontiguous--xor-default nil
+  "If non-nil, absorption uses symmetric difference for this session.")
+
+(defun concept-noncontiguous--subtract (beg end ranges)
+  "Return RANGES with [BEG,END) removed."
+  (let (out)
+    (dolist (r ranges)
+      (let ((a (car r)) (b (cdr r)))
+        (cond
+         ((or (<= b beg) (>= a end))
+          (push r out))
+         (t
+          (when (< a beg) (push (cons a beg) out))
+          (when (> b end) (push (cons end b) out))))))
+    (nreverse out)))
+
+(defun concept-noncontiguous--uncovered (beg end ranges)
+  "Return the pieces of [BEG,END) that RANGES do not cover."
+  (let ((pieces (list (cons beg end))))
+    (dolist (r ranges)
+      (let (next)
+        (dolist (p pieces)
+          (let ((a (max (car p) (car r)))
+                (b (min (cdr p) (cdr r))))
+            (if (>= a b)
+                (push p next)
+              (when (< (car p) (car r))
+                (push (cons (car p) (car r)) next))
+              (when (> (cdr p) (cdr r))
+                (push (cons (cdr r) (cdr p)) next)))))
+        (setq pieces (nreverse next))))
+    pieces))
+
+(defun concept-noncontiguous--normalize (ranges)
+  "Sort RANGES and merge overlapping or adjacent intervals."
+  (let ((sorted (sort (copy-sequence ranges)
+                      (lambda (a b) (< (car a) (car b)))))
+        acc)
+    (dolist (r sorted)
+      (when (< (car r) (cdr r))
+        (if (and acc (<= (car r) (cdr (car acc))))
+            (setcar acc (cons (car (car acc)) (max (cdr (car acc)) (cdr r))))
+          (push r acc))))
+    (nreverse acc)))
+
+(defun concept-noncontiguous--absorb (beg end &optional toggle)
+  "Add [BEG,END) to the accumulation.
+If TOGGLE is non-nil, symmetrically difference it instead."
+  (when (< beg end)
+    (let ((old concept-noncontiguous--ranges))
+      (setq concept-noncontiguous--ranges
+            (concept-noncontiguous--normalize
+             (if toggle
+                 (append (concept-noncontiguous--subtract beg end old)
+                         (concept-noncontiguous--uncovered beg end old))
+               (cons (cons beg end) old))))
+      (concept-noncontiguous--redisplay))))
+
+(defun concept-noncontiguous--redisplay ()
+  "Redraw overlays for the accumulated ranges."
+  (mapc #'delete-overlay concept-noncontiguous--overlays)
+  (setq concept-noncontiguous--overlays nil)
+  (dolist (r concept-noncontiguous--ranges)
+    (let ((ov (make-overlay (car r) (cdr r) nil t nil)))
+      (overlay-put ov 'face 'concept-noncontiguous--face)
+      (overlay-put ov 'priority 100)
+      (push ov concept-noncontiguous--overlays))))
+
+(defun concept-noncontiguous--cancel ()
+  "Remove all accumulated ranges."
+  (mapc #'delete-overlay concept-noncontiguous--overlays)
+  (setq concept-noncontiguous--overlays nil
+        concept-noncontiguous--ranges nil
+        concept-noncontiguous--pending nil
+        concept-noncontiguous--prior-region nil))
+
+(defun concept-noncontiguous--update-lighter ()
+  "Show the session variant in the mode line for this buffer."
+  (setq-local minor-mode-alist
+              (cons (list 'concept-noncontiguous-mark-mode
+                          (if concept-noncontiguous--xor-default " NCM-xor" " NCM"))
+                    (assq-delete-all 'concept-noncontiguous-mark-mode
+                                     (copy-sequence (default-value 'minor-mode-alist))))))
+
+(defun concept-noncontiguous--current-region ()
+  "Return (BEG . END) of the active region, or nil."
+  (when (and mark-active (mark t))
+    (cons (region-beginning) (region-end))))
+
+(defun concept-noncontiguous--accept-region (&optional toggle)
+  "Commit the active region into the accumulation.
+With TOGGLE non-nil, symmetrically difference it instead of adding."
+  (let ((r (concept-noncontiguous--current-region)))
+    (unless r (user-error "No active region"))
+    (concept-noncontiguous--absorb (car r) (cdr r) toggle)
+    (deactivate-mark t)))
+
+(defun concept-noncontiguous--pre-command ()
+  "Remember the active region before the command runs."
+  (setq concept-noncontiguous--prior-region
+        (and mark-active (mark t)
+             (cons (region-beginning) (region-end)))))
+
+(defun concept-noncontiguous--on-activate ()
+  "Note that the current command activated the mark."
+  (when (and concept-noncontiguous-mark-mode
+             (not (memq this-command concept-noncontiguous--ignored-commands)))
+    (setq concept-noncontiguous--pending t)))
+
+(defun concept-noncontiguous--post-command ()
+  "Absorb regions produced by mark commands.
+A zero-length activation (what `C-SPC' makes before any motion) is left
+alone: the mark stays active so the region can be extended by hand and
+committed with `concept-noncontiguous-accept'."
+  (when concept-noncontiguous--pending
+    (setq concept-noncontiguous--pending nil)
+    (let ((new (concept-noncontiguous--current-region))
+          (old concept-noncontiguous--prior-region)
+          (xor concept-noncontiguous--xor-default))
+      (when (and new (< (car new) (cdr new)))
+        (when (and old (< (car old) (cdr old)))
+          (concept-noncontiguous--absorb (car old) (cdr old) xor))
+        (concept-noncontiguous--absorb (car new) (cdr new) xor)
+        (deactivate-mark t))))
+  (setq concept-noncontiguous--prior-region nil))
+
+(defun concept-noncontiguous-accept (arg)
+  "Commit the active region into the accumulated region.
+It is normally added.  It is removed instead when ARG is non-nil or when
+this session was started in symmetric-difference mode."
+  (interactive "P")
+  (let ((toggle (or arg concept-noncontiguous--xor-default)))
+    (concept-noncontiguous--accept-region toggle)
+    (message "Noncontiguous mark: %s (%d interval%s, %s)"
+             (if toggle "removed" "added")
+             (length concept-noncontiguous--ranges)
+             (if (= 1 (length concept-noncontiguous--ranges)) "" "s")
+             (if toggle "symmetric difference" "additive"))))
+
+(defun concept-noncontiguous-accept-toggle ()
+  "Symmetrically difference the active region into the accumulation."
+  (interactive)
+  (concept-noncontiguous--accept-region t))
+
+(defun concept-noncontiguous-set-mark (arg)
+  "Run `set-mark-command', or with ARG toggle the active region."
+  (interactive "P")
+  (if (and arg (concept-noncontiguous--current-region))
+      (concept-noncontiguous-accept-toggle)
+    (call-interactively #'set-mark-command)))
+
+;;;###autoload
+(defun concept-noncontiguous-clear-region ()
+  "Remove everything accumulated inside the active region.
+Accumulated pieces that only partly overlap the region are trimmed;
+pieces entirely outside it are left alone.  With no active region,
+clear the whole accumulation."
+  (interactive)
+  (let ((r (concept-noncontiguous--current-region)))
+    (if (null r)
+        (progn
+          (concept-noncontiguous--cancel)
+          (message "Noncontiguous mark: cleared all"))
+      (setq concept-noncontiguous--ranges
+            (concept-noncontiguous--normalize
+             (concept-noncontiguous--subtract (car r) (cdr r)
+                                              concept-noncontiguous--ranges)))
+      (concept-noncontiguous--redisplay)
+      (deactivate-mark t)
+      (message "Noncontiguous mark: cleared inside region (%d interval%s left)"
+               (length concept-noncontiguous--ranges)
+               (if (= 1 (length concept-noncontiguous--ranges)) "" "s")))))
+
+(defun concept-noncontiguous-xor-toggle ()
+  "Flip symmetric-difference vs additive behaviour for this session."
+  (interactive)
+  (setq concept-noncontiguous--xor-default
+        (not concept-noncontiguous--xor-default))
+  (concept-noncontiguous--update-lighter)
+  (message "Noncontiguous mark: %s"
+           (if concept-noncontiguous--xor-default
+               "symmetric difference" "additive")))
+
+(defun concept-noncontiguous-keyboard-quit ()
+  "Cancel the accumulation and quit."
+  (interactive)
+  (concept-noncontiguous--cancel)
+  (deactivate-mark t)
+  (keyboard-quit))
+
+;;;###autoload
+(defun concept-noncontiguous-kill ()
+  "Copy the accumulated ranges to the kill ring, one sub-region per line."
+  (interactive)
+  (unless concept-noncontiguous--ranges
+    (user-error "Nothing accumulated"))
+  (kill-new
+   (mapconcat (lambda (r) (buffer-substring (car r) (cdr r)))
+              concept-noncontiguous--ranges
+              "\n"))
+  (message "Copied %d range(s)" (length concept-noncontiguous--ranges)))
+
+;;;###autoload
+(defun concept-noncontiguous-mark-xor-mode (&optional arg)
+  "Turn on a symmetric-difference session, or turn it off.
+If `concept-noncontiguous-mark-mode' is off, or is on in additive mode,
+enable it and make symmetric difference the default absorption
+behaviour, keeping any ranges already accumulated.  If it is already
+on in symmetric-difference mode, turn the mode off."
+  (interactive "P")
+  (if (and concept-noncontiguous-mark-mode
+           concept-noncontiguous--xor-default
+           (null arg))
+      (progn
+        (concept-noncontiguous-mark-mode -1)
+        (message "Noncontiguous mark: off"))
+    (unless concept-noncontiguous-mark-mode
+      (concept-noncontiguous-mark-mode 1))
+    (setq concept-noncontiguous--xor-default t)
+    (concept-noncontiguous--update-lighter)
+    (message "Noncontiguous mark: symmetric difference")))
+
+(define-obsolete-function-alias 'concept-noncontiguous-mark-mode-variant
+  #'concept-noncontiguous-mark-xor-mode "2026-12")
+
+;;;###autoload
+(define-minor-mode concept-noncontiguous-mark-mode
+  "Accumulate an additive, noncontiguous region.
+Any command that activates the mark has its region added to the
+accumulation.  A region you build yourself (e.g. \\[set-mark-command]
+then motion) is not absorbed until you commit it with `C-c RET'.
+With a prefix argument, `C-SPC' symmetrically differences the active
+region into the accumulation instead of adding it.
+\\<concept-noncontiguous-mark-mode-map>\
+`C-g' cancels the accumulation; `C-c m x' copies it to the kill ring;
+`C-c m c' clears everything inside the active region."
+  :lighter " NCM"
+  :keymap (let ((map (make-sparse-keymap)))
+            (define-key map (kbd "C-g")     #'concept-noncontiguous-keyboard-quit)
+            (define-key map (kbd "C-SPC")   #'concept-noncontiguous-set-mark)
+            (define-key map (kbd "C-c RET") #'concept-noncontiguous-accept)
+            (define-key map (kbd "C-c m w") #'concept-noncontiguous-kill)
+            (define-key map (kbd "C-c m c") #'concept-noncontiguous-clear-region)
+            (define-key map (kbd "C-c m v") #'concept-noncontiguous-xor-toggle)
+            map)
+  (setq concept-noncontiguous--xor-default nil)
+  (concept-noncontiguous--update-lighter)
+  (if concept-noncontiguous-mark-mode
+      (progn
+        (concept-noncontiguous--cancel)
+        (add-hook 'pre-command-hook   #'concept-noncontiguous--pre-command nil t)
+        (add-hook 'post-command-hook  #'concept-noncontiguous--post-command nil t)
+        (add-hook 'activate-mark-hook #'concept-noncontiguous--on-activate nil t))
+    (remove-hook 'pre-command-hook   #'concept-noncontiguous--pre-command t)
+    (remove-hook 'post-command-hook  #'concept-noncontiguous--post-command t)
+    (remove-hook 'activate-mark-hook #'concept-noncontiguous--on-activate t)
+    (concept-noncontiguous--cancel)))
+
 (defun concept-invert-block-relationships ()
   "Invert a single-source `:include' relationship block at point."
   (interactive)
@@ -18625,6 +18903,8 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-c M-t")       #'concept-enter-new-tempel-template)
 (define-key concept-mode-map (kbd "C-M-h")         #'concept-insert-have-after-dwim)
 (define-key concept-mode-map (kbd "C-c m b")       #'concept-mark-block)
+(define-key concept-mode-map (kbd "C-c m n")       #'concept-noncontiguous-mark-mode)
+(define-key concept-mode-map (kbd "C-c m x")       #'concept-noncontiguous-mark-xor-mode)
 (define-key concept-mode-map (kbd "C-c m i")       #'concept-mark-idea)
 (define-key concept-mode-map (kbd "C-c m g")       #'concept-mark-group)
 (define-key concept-mode-map (kbd "C-c m d")       #'concept-mark-data-dwim)
@@ -18633,6 +18913,8 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-c M-g")       #'concept-mark-group)
 (define-key concept-mode-map (kbd "C-c .")         #'concept-insert-at-point-dwim)
 (define-key concept-mode-map (kbd "C-,")           #'concept-make-shared-with-focus-dwim)
+(define-key concept-mode-map (kbd "C-c SPC")       #'concept-noncontiguous-mark-mode)
+(define-key concept-mode-map (kbd "C-c M-SPC")     #'concept-noncontiguous-mark-xor-mode)
 
 (provide 'concept)
 ;;; concept.el ends here
