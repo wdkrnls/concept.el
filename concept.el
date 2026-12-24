@@ -16974,14 +16974,21 @@ Unlike `concept-copy-data-dwim', this doesn't put any data on the `kill-ring'."
   '((t :inherit secondary-selection))
   "Face for accumulated ranges.")
 
+(defvar-local concept-noncontiguous--marks nil
+  "Unmerged (BEG . END) spans, in the order they were absorbed.")
+
 (defvar-local concept-noncontiguous--ranges nil
   "Sorted list of (BEG . END) intervals currently accumulated.")
+
 (defvar-local concept-noncontiguous--overlays nil
   "Overlays displaying `concept-noncontiguous--ranges'.")
+
 (defvar-local concept-noncontiguous--pending nil
   "Non-nil if the current command activated the mark.")
+
 (defvar-local concept-noncontiguous--prior-region nil
   "Region active before the current command, if any.")
+
 (defvar-local concept-noncontiguous--xor-default nil
   "If non-nil, absorption uses symmetric difference for this session.")
 
@@ -17029,15 +17036,18 @@ Unlike `concept-copy-data-dwim', this doesn't put any data on the `kill-ring'."
 
 (defun concept-noncontiguous--absorb (beg end &optional toggle)
   "Add [BEG,END) to the accumulation.
-If TOGGLE is non-nil, symmetrically difference it instead."
+If TOGGLE is non-nil, symmetrically difference it instead.
+Every distinct span is also logged in `concept-noncontiguous--marks'."
   (when (< beg end)
-    (let ((old concept-noncontiguous--ranges))
-      (setq concept-noncontiguous--ranges
-            (concept-noncontiguous--normalize
-             (if toggle
-                 (append (concept-noncontiguous--subtract beg end old)
-                         (concept-noncontiguous--uncovered beg end old))
-               (cons (cons beg end) old))))
+    (let* ((old concept-noncontiguous--ranges)
+           (span (cons beg end))
+           (new (if toggle
+                    (append (concept-noncontiguous--subtract beg end old)
+                            (concept-noncontiguous--uncovered beg end old))
+                  (cons span old))))
+      (unless (member span concept-noncontiguous--marks)
+        (push span concept-noncontiguous--marks))
+      (setq concept-noncontiguous--ranges (concept-noncontiguous--normalize new))
       (concept-noncontiguous--redisplay))))
 
 (defun concept-noncontiguous--redisplay ()
@@ -17051,12 +17061,13 @@ If TOGGLE is non-nil, symmetrically difference it instead."
       (push ov concept-noncontiguous--overlays))))
 
 (defun concept-noncontiguous--cancel ()
-  "Remove all accumulated ranges."
+  "Remove all accumulated ranges and forget the marked-span log."
   (mapc #'delete-overlay concept-noncontiguous--overlays)
   (setq concept-noncontiguous--overlays nil
         concept-noncontiguous--ranges nil
         concept-noncontiguous--pending nil
-        concept-noncontiguous--prior-region nil))
+        concept-noncontiguous--prior-region nil
+        concept-noncontiguous--marks nil))
 
 (defun concept-noncontiguous--update-lighter ()
   "Show the session variant in the mode line for this buffer."
@@ -17136,9 +17147,9 @@ this session was started in symmetric-difference mode."
 ;;;###autoload
 (defun concept-noncontiguous-clear-region ()
   "Remove everything accumulated inside the active region.
-Accumulated pieces that only partly overlap the region are trimmed;
-pieces entirely outside it are left alone.  With no active region,
-clear the whole accumulation."
+Also trims the marked-span log the same way, so a later
+`concept-noncontiguous-overlaps' does not resurrect cleared spans.
+With no active region, clear everything."
   (interactive)
   (let ((r (concept-noncontiguous--current-region)))
     (if (null r)
@@ -17149,6 +17160,12 @@ clear the whole accumulation."
             (concept-noncontiguous--normalize
              (concept-noncontiguous--subtract (car r) (cdr r)
                                               concept-noncontiguous--ranges)))
+      (let (trimmed)
+        (dolist (m concept-noncontiguous--marks)
+          (dolist (piece (concept-noncontiguous--subtract (car r) (cdr r)
+                                                         (list m)))
+            (push piece trimmed)))
+        (setq concept-noncontiguous--marks (nreverse trimmed)))
       (concept-noncontiguous--redisplay)
       (deactivate-mark t)
       (message "Noncontiguous mark: cleared inside region (%d interval%s left)"
@@ -17239,6 +17256,45 @@ region into the accumulation instead of adding it.
     (remove-hook 'post-command-hook  #'concept-noncontiguous--post-command t)
     (remove-hook 'activate-mark-hook #'concept-noncontiguous--on-activate t)
     (concept-noncontiguous--cancel)))
+
+(defun concept-noncontiguous-overlap-chain (ranges)
+  "Return the union of consecutive pairwise overlaps in RANGES.
+RANGES is a list of (BEG . END) cons cells, treated in ascending
+buffer order.  Each neighbouring pair contributes its intersection;
+those intersections are then merged.  A range with no overlap with
+either neighbour contributes nothing."
+  (let ((sorted (sort (copy-sequence ranges)
+                      (lambda (a b) (< (car a) (car b)))))
+        (balls nil))
+    (while (cdr sorted)
+      (let* ((a (car sorted))
+             (b (cadr sorted))
+             (lo (max (car a) (car b)))
+             (hi (min (cdr a) (cdr b))))
+        (when (< lo hi)
+          (push (cons lo hi) balls)))
+      (setq sorted (cdr sorted)))
+    (concept-noncontiguous--normalize balls)))
+
+;;;###autoload
+(defun concept-noncontiguous-overlaps ()
+  "Replace the accumulation with the union of consecutive overlaps.
+The overlaps are computed from the log of marked spans; the log is then
+replaced by the result too, so marks made afterwards chain off the
+collapsed region.  If no neighbours overlap, nothing is changed."
+  (interactive)
+  (let ((marks (or concept-noncontiguous--marks
+                   (user-error "Nothing marked"))))
+    (let ((balls (concept-noncontiguous-overlap-chain marks)))
+      (if (null balls)
+          (message "Noncontiguous mark: no consecutive overlaps")
+        (setq concept-noncontiguous--ranges
+              (concept-noncontiguous--normalize balls))
+        (setq concept-noncontiguous--marks (copy-sequence balls))
+        (concept-noncontiguous--redisplay)
+        (message "Overlapping segments: %d interval%s"
+                 (length balls)
+                 (if (= 1 (length balls)) "" "s"))))))
 
 (defun concept-invert-block-relationships ()
   "Invert a single-source `:include' relationship block at point."
