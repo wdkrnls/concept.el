@@ -8899,14 +8899,16 @@ written as \":include\" unless RELATIONSHIP names another."
   (interactive "P")
   (let* ((line-move-visual nil)
          (force (and relationship t))
-         (default (if (concept-in-relationship-block) "include" "note"))
+         (in-rel-block (concept-in-relationship-block))
+         (default (if in-rel-block "include" "note"))
          (relationship
           (cond ((and (stringp relationship)
                       (not (string-blank-p relationship)))
                  (string-trim relationship))
                 (force
                  (let ((s (string-trim
-                           (read-string "Relationship: " nil nil default))))
+                           (read-string (if in-rel-block "Relationship: " "Attribute: ")
+                                        nil nil default))))
                    (if (string-blank-p s) default s)))
                 (t default))))
     (cond ((concept-on-resource-line)
