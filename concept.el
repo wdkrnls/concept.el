@@ -8899,18 +8899,21 @@ written as \":include\" unless RELATIONSHIP names another."
   (interactive "P")
   (let* ((line-move-visual nil)
          (force (and relationship t))
+         (default (if (concept-in-relationship-block) "include" "note"))
          (relationship
           (cond ((and (stringp relationship)
                       (not (string-blank-p relationship)))
                  (string-trim relationship))
                 (force
                  (let ((s (string-trim
-                           (read-string "Relationship: " nil nil "include"))))
-                   (if (string-blank-p s) "include" s)))
-                (t "include"))))
+                           (read-string "Relationship: " nil nil default))))
+                   (if (string-blank-p s) default s)))
+                (t default))))
     (cond ((concept-on-resource-line)
            (concept--deal-with-eob)
-           (concept-insert-note-block))
+           (if relationship
+               (concept-insert-keyword-block relationship)
+             (concept-insert-note-block)))
           ((concept-on-blank-exposition-line)
            (beginning-of-line)
            (re-search-forward "[^| ]" (line-end-position) t))
@@ -8921,8 +8924,10 @@ written as \":include\" unless RELATIONSHIP names another."
            (backward-char))
           ((and force (concept-on-exposition-line))
            (end-of-line)
-           (newline)
-           (insert "| "))
+           (if relationship
+               (concept-insert-keyword-block relationship)
+             (newline)
+             (insert "| ")))
           ((and (concept-on-exposition-line)
                 (or (concept-on-last-line-in-block-p)
                     (save-excursion
