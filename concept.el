@@ -9200,6 +9200,144 @@ This only affects resource blocks."
       (while (re-search-forward "’[^]}[:cntrl:]]+$" nil t)
         (replace-match "’")))))
 
+(defconst concept--opening-punct "([{\"'"
+  "Characters considered opening punctuation for whitespace removal.")
+
+(defconst concept--closing-punct ")]}\"'.,;:!?"
+  "Characters considered closing punctuation for whitespace removal.")
+
+(defun concept--opening-punct-p (ch)
+  (and ch (memq ch (string-to-list concept--opening-punct))))
+
+(defun concept--closing-punct-p (ch)
+  (and ch (memq ch (string-to-list concept--closing-punct))))
+
+(defun concept--process-ws-after-2nd-token (eol)
+  "Process whitespace from point to EOL; point is just after the 2nd
+non-whitespace token on the line."
+  (if (not (concept-on-exposition-line))
+      (progn
+        (let ((ws-start (point)))
+          (skip-chars-forward " \t" eol)
+          (delete-region ws-start (point)))
+        (while (< (point) (line-end-position))
+          (skip-chars-forward "^ \t" (line-end-position))
+          (let ((s (point)))
+            (skip-chars-forward " \t" (line-end-position))
+            (delete-region s (point)))))
+    (while (< (point) eol)
+      (let ((s (point)))
+        (skip-chars-forward " \t" eol)
+        (let* ((run-end (point))
+               (ws (buffer-substring-no-properties s run-end))
+               (at-eol (>= run-end eol))
+               (next-ch (char-after run-end))
+               (prev-ch (char-before s))
+               (tricky (or (string-match-p "\t" ws)
+                           (string-match-p "  " ws))))
+          (when (or at-eol
+                    (and next-ch (concept--closing-punct-p next-ch))
+                    (and prev-ch (concept--opening-punct-p prev-ch))
+                    tricky)
+            (delete-region s run-end)
+            (when (and (not at-eol)
+                       next-ch
+                       (not (concept--closing-punct-p next-ch))
+                       (not (and prev-ch (concept--opening-punct-p prev-ch)))
+                       tricky)
+              (insert " ")
+              (goto-char (1+ s)))))
+        (unless (eobp)
+          (skip-chars-forward "^ \t" eol))))))
+
+(defun concept--process-line ()
+  "Process the current line.  Point is assumed at beginning of line."
+  (when (concept-in-temporary-block)
+    (user-error "Selection overlaps with a temporary block. These are out of scope!"))
+  (let ((bol (line-beginning-position))
+        (eol (line-end-position)))
+    (concept-delete-leading-whitespace bol eol)
+    (save-excursion
+      (goto-char bol)
+      (skip-chars-forward " \t" eol)
+      (when (< (point) eol)
+        (skip-chars-forward "^ \t" eol)
+        (let ((gap-start (point)))
+          (skip-chars-forward " \t" eol)
+          (when (< (point) eol)
+            (delete-region gap-start (point))
+            (goto-char gap-start)
+            (insert " ")
+            (goto-char (1+ gap-start)))
+          (when (< (point) eol)
+            (skip-chars-forward "^ \t" eol)
+            (concept--process-ws-after-2nd-token eol)))))
+    (save-excursion
+      (goto-char (line-end-position))
+      (skip-chars-backward " \t" (line-beginning-position))
+      (delete-region (point) (line-end-position)))))
+
+(defun concept-delete-unintended-whitespace (&optional beg end)
+  "Conditionally normalize whitespace per line.
+
+With no region: operate on the current line.
+With an active region: operate on every full line contained in the region
+\(a single-line region processes that line).
+
+On every processed line:
+- Leading whitespace before the first non-whitespace character is deleted.
+- Whitespace between the first and second non-whitespace tokens is
+  squished to a single space (if a second token exists).
+- Trailing whitespace is deleted.
+- After the second token:
+  - If `(concept-on-exposition-line)' is nil: delete all whitespace.
+  - Otherwise: replace tabs and runs of 2+ spaces with a single space,
+    except whitespace immediately before closing punctuation or
+    immediately after opening punctuation, which is deleted entirely."
+    (interactive
+   (if (use-region-p)
+       (list (region-beginning) (region-end))
+     (list (line-beginning-position) (line-end-position))))
+  (unless beg
+    (if (use-region-p)
+        (setq beg (region-beginning) end (region-end))
+      (setq beg (line-beginning-position)
+            end (line-end-position))))
+  (unless end (setq end beg))
+  (save-excursion
+    (let* ((use-region (use-region-p))
+           (start-line-beg (progn (goto-char beg) (line-beginning-position)))
+           (end-line-end   (progn (goto-char end) (line-end-position)))
+           (single-line (and use-region (= start-line-beg end-line-end))))
+      (goto-char (if single-line
+                     start-line-beg
+                   (if use-region
+                       (if (= beg start-line-beg)
+                           start-line-beg
+                         (save-excursion (goto-char beg) (forward-line 1) (point)))
+                     start-line-beg)))
+      (let ((limit (if (and use-region (not single-line))
+                       end-line-end
+                     (line-end-position))))
+        (while (< (point) limit)
+          (let* ((bol (point))
+                 (full (or (not use-region)
+                           single-line
+                           (<= (line-end-position) limit))))
+            (when full
+              (save-excursion
+                (goto-char bol)
+                (concept--process-line)))
+            (goto-char bol)
+            (forward-line 1)))))))
+
+(defun concept-cycle-spacing-intelligently ()
+  (interactive)
+  (concept-delete-unintended-whitespace)
+  (when (and (concept-on-exposition-line)
+             (concept-inside-delimiters-p))
+    (cycle-spacing)))
+
 (defun concept-cleanup-map ()
   "Remove whitespace, blank lines, and fix common mistakes with resource blocks."
   (interactive)
@@ -18989,6 +19127,7 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-,")           #'concept-make-shared-with-focus-dwim)
 (define-key concept-mode-map (kbd "C-c SPC")       #'concept-noncontiguous-mark-mode)
 (define-key concept-mode-map (kbd "C-c M-SPC")     #'concept-noncontiguous-mark-xor-mode)
+(define-key concept-mode-map (kbd "M-SPC")         #'concept-cycle-spacing-intelligently)
 
 (provide 'concept)
 ;;; concept.el ends here
