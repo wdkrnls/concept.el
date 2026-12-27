@@ -8986,7 +8986,9 @@ written as \":include\" unless RELATIONSHIP names another."
              (forward-line)
              (end-of-line)
              (concept-goto-next-relationship-boundary)
-             (backward-char)))
+             (backward-char)
+             (when force
+               (concept-insert-relationship-line relationship))))
           ((and (concept-on-data-concept-line)
                 (not (concept-on-blank-line))
                 (or force
@@ -9050,7 +9052,10 @@ to understand the rest of the functionality."
           (concept--insert-have-or-name arg)
         (concept-repeat-concept-as-focus)
         (concept--insert-have-or-name arg))
-    (concept--insert-have-or-name arg)))
+    (if (not (concept-on-focus-line))
+        (concept--insert-have-or-name arg)
+      (concept-repeat-focus-concept)
+      (concept--insert-have-or-name arg))))
 
 (defun concept-insert-have-after-dwim (arg)
   (interactive "P")
