@@ -9343,10 +9343,12 @@ On every processed line:
 
 (defun concept-cycle-spacing-intelligently ()
   (interactive)
-  (concept-delete-unintended-whitespace)
-  (when (and (concept-on-exposition-line)
-             (concept-inside-delimiters-p))
-    (cycle-spacing)))
+  (if (concept-in-temporary-block)
+      (cycle-spacing)
+    (concept-delete-unintended-whitespace)
+    (when (and (concept-on-exposition-line)
+               (concept-inside-delimiters-p))
+      (cycle-spacing))))
 
 (defun concept-cleanup-map ()
   "Remove whitespace, blank lines, and fix common mistakes with resource blocks."
