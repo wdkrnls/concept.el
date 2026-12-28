@@ -2002,12 +2002,12 @@ Disable automatic network updating by turning off the minor mode."
     (end-of-line)
     (= (point) (point-max))))
 
-(defun concept-add-new-data ()
+(defun concept-add-new-data (arg)
   "Add new line of data to a concept map below the current line.
 
 Note: see also `concept-add-data-below' which I wrote after forgetting
 this."
-  (interactive)
+  (interactive "P")
   (if (concept-on-last-line-p)
       (progn
         (end-of-line)
@@ -2017,7 +2017,8 @@ this."
       (forward-line))
     (beginning-of-line)
     (open-line 1)
-    (insert "| ")))
+    (insert "| ")
+    (when arg (insert ":include"))))
 
 (defun concept-on-first-line-p ()
   (= 1 (line-number-at-pos (point))))
@@ -2849,7 +2850,7 @@ supplied, in which case it goes below."
           ((concept-in-relationship-block)
            (if (eq 1 arg)
                (concept-add-data)
-             (concept-add-new-data)))
+             (concept-add-new-data nil)))
           ((concept-on-attribute-line)
            (cond ((eq 1 arg)
                   (if (concept-resource-block-has-blank-data)
@@ -2869,7 +2870,7 @@ supplied, in which case it goes below."
            (if (concept-resource-block-has-blank-data)
                (concept-goto-first-blank-data-in-resource-block)
              (if (/= 1 arg)
-                 (concept-add-new-data)
+                 (concept-add-new-data nil)
                (concept-add-data))
              (insert "{}")
              (backward-char)))
@@ -2883,7 +2884,7 @@ supplied, in which case it goes below."
                (forward-line)))
           (t (if (eq 1 arg)
                  (concept-add-data)
-               (concept-add-new-data))))))
+               (concept-add-new-data nil))))))
 
 (defun concept-toggle-attribute-relationship ()
   "Toggle between an attribute and a relationship.
@@ -5402,14 +5403,14 @@ lines."
   "Insert an :include relationship on a new line.
 Such lines go inside a relationship block."
   (when (concept-in-relationship-block)
-    (concept-add-new-data)
+    (concept-add-new-data nil)
     (insert ":include")))
 
 (defun concept-insert-have-line ()
   "Insert a :have relationship on a new line.
 Such lines go inside a relationship block."
   (when (concept-in-relationship-block)
-    (concept-add-new-data)
+    (concept-add-new-data nil)
     (insert ":have")))
 
 (defun concept-insert-include-group ()
@@ -5419,7 +5420,7 @@ Such lines go inside a relationship block."
     (concept-goto-next-relationship-boundary)
     (backward-char)
     (concept-insert-include-line)
-    (concept-add-new-data)))
+    (concept-add-new-data nil)))
 
 (defun concept-insert-have-group ()
   "Insert an include group.
@@ -5428,13 +5429,13 @@ Such lines go inside a relationship block."
     (concept-goto-next-relationship-boundary)
     (backward-char)
     (concept-insert-have-line)
-    (concept-add-new-data)))
+    (concept-add-new-data nil)))
 
 (defun concept-insert-relationship-line (relationship)
   "Insert a relationship line.
 Such lines go inside a relationship block."
   (when (concept-in-relationship-block)
-    (concept-add-new-data)
+    (concept-add-new-data nil)
     (insert (format ":%s" relationship))))
 
 (defun concept-insert-keyword-line (name)
@@ -5443,7 +5444,7 @@ An attribute ends with a colon and is only appropriate when inside a
 resource block."
   (unless (string-match-p concept-group-name-regexp name)
     (user-error "%s is not a valid keyword name!" name))
-  (concept-add-new-data)
+  (concept-add-new-data nil)
   (insert (concat name ":")))
 
 (defun concept-insert-note-line ()
@@ -5451,7 +5452,7 @@ resource block."
 An attribute ends with a colon and is only appropriate when inside a
 resource block."
   (when (concept-in-resource-block)
-    (concept-add-new-data)
+    (concept-add-new-data nil)
     (insert "note:")))
 
 (defun concept-on-focus-line ()
@@ -5629,7 +5630,7 @@ can also start with square brackets, or maybe unicode quotes: ‘’."
 A note block has an open and closing bracket. It is the characteristic
 syntax to flesh out details on an exposition line."
   (concept-insert-note-line)
-  (concept-add-new-data)
+  (concept-add-new-data nil)
   (insert "{}")
   (backward-char 1))
 
@@ -5638,7 +5639,7 @@ syntax to flesh out details on an exposition line."
 A keyword block has an open and closing bracket. It is the
 characteristic syntax to flesh out details on an exposition line."
   (concept-insert-keyword-line name)
-  (concept-add-new-data)
+  (concept-add-new-data nil)
   (insert "{}")
   (backward-char 1))
 
@@ -5649,7 +5650,7 @@ characteristic syntax to flesh out details on a data concept line."
   (concept-goto-next-relationship-boundary)
   (backward-char)
   (concept-insert-relationship-line name)
-  (concept-add-new-data))
+  (concept-add-new-data nil))
 
 (defun concept-turn-squiggly-into-square-brackets (string)
   (replace-regexp-in-string "{\\([^}]+\\)}" "[\\1]" string))
@@ -6258,7 +6259,7 @@ by this command in practice."
                      (= 0 (concept-relationship-count)))))
          (end-of-line)
          (concept-insert-include-line)
-         (concept-add-new-data)
+         (concept-add-new-data nil)
          (concept-slurp-next-concept))
         ((and (concept-on-focus-line)
               (concept-map-has-more-concept-blocks)
@@ -8956,7 +8957,7 @@ written as \":include\" unless RELATIONSHIP names another."
                     (forward-line)
                     (concept-on-exposition-line))))
            (end-of-line)
-           (concept-add-new-data)
+           (concept-add-new-data nil)
            (insert "{}")
            (backward-char))
           ((concept-on-relationship-line)
@@ -9031,14 +9032,14 @@ written as \":include\" unless RELATIONSHIP names another."
                    (progn
                      (insert "{}")
                      (backward-char 1))))
-             (concept-add-new-data)))
+             (concept-add-new-data nil)))
           (t
            (progn
              (concept-insert-relationship-line relationship)
              (when (save-excursion
                      (forward-line)
                      (not (concept-on-data-line)))
-               (concept-add-new-data)))))))
+               (concept-add-new-data nil)))))))
 
 (defun concept-insert-after-dwim (arg)
   "Insert new data at the end of the current group."
@@ -16256,7 +16257,7 @@ completion candidates."
              (end-of-line)
              (newline)
              (forward-line -1)))
-         (concept-add-new-data)
+         (concept-add-new-data nil)
          (insert (if name (format ":%s" name) ":")))
         ((and (concept-on-relationship-line)
               (save-excursion
@@ -16320,7 +16321,7 @@ completion candidates."
              (end-of-line)
              (newline)
              (forward-line -1)))
-         (concept-add-new-data)
+         (concept-add-new-data nil)
          (insert ":")
          (backward-char))
         ((and (concept-on-attribute-line)
@@ -16334,7 +16335,7 @@ completion candidates."
          (end-of-line)
          (backward-char))
         ((concept-on-exposition-line)
-         (concept-add-new-data)
+         (concept-add-new-data nil)
          (insert ":")
          (backward-char))))
 
