@@ -19033,7 +19033,7 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-c M-i t")     #'concept-enter-new-tempel-template)
 (define-key concept-mode-map (kbd "C-c M-i i")     #'concept-invert-block-relationships)
 (define-key concept-mode-map (kbd "C-c M-i s")     #'concept-replace-shared-suffix)
-(define-key concept-mode-map (kbd "C-c M-i a")     #'concept-replace-shared-affix)
+(define-key concept-mode-map (kbd "C-c M-i M-s")   #'concept-replace-shared-affix)
 (define-key concept-mode-map (kbd "C-c M-i p")     #'concept-replace-shared-prefix)
 (define-key concept-mode-map (kbd "C-c M-i %")     #'concept-replace-shared-substring)
 (define-key concept-mode-map (kbd "M-RET")         #'concept-add-new-data)
