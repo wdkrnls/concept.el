@@ -6983,6 +6983,15 @@ This is intended to enter multiple data concepts at the same time."
     (error (concept-goto-next-blank-line)))
   (end-of-line))
 
+(defun concept-goto-previous-focus ()
+  "Navigate back to the next focus line."
+  (interactive)
+  (concept-goto-current-focus)
+  (condition-case err
+      (outline-backward-same-level 1)
+    (error (concept-goto-next-blank-line)))
+  (end-of-line))
+
 (defun concept-goto-current-resource ()
   "Navigate back to the current resource line."
   (interactive)
@@ -19074,6 +19083,8 @@ left unchanged."
 (define-key concept-mode-map (kbd "C-c y g")       #'concept-consult-yank-from-categories)
 (define-key concept-mode-map (kbd "C-c y p")       #'concept-paste-matches-dwim)
 (define-key concept-mode-map (kbd "C-c C-t")       #'concept-transpose-temporary-data)
+(define-key concept-mode-map (kbd "C-c C-f")       #'concept-goto-next-focus)
+(define-key concept-mode-map (kbd "C-c M-f")       #'concept-goto-previous-focus)
 (define-key concept-mode-map (kbd "C-c y m")       #'concept-copy-minibuffer-history-entry)
 (define-key concept-mode-map (kbd "C-c s c")       #'concept-consult-search-concept-blocks)
 (define-key concept-mode-map (kbd "C-c s r")       #'concept-consult-search-resource-blocks)
